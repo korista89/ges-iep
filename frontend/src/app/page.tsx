@@ -10,30 +10,47 @@ const plan = [
 ] as const
 const results = [['period_eval', '11-2월 평가'], ['semester_eval', '2학기 평가']] as const
 type Result = typeof results[number][0]
-type Row = Record<string, string> & { classroom: string; code: string; subject: string }
-type Choices = Record<Result, string[][]>
-const levels = ['목표 달성(독립)', '대체로 달성(일부 촉구)', '부분 달성(촉구 필요)', '미달성·다음 학기 이어 지도']
+type Row = Record<string, string> & { classroom: string; code: string; subject: string; revision: string }
+type PendingRow = Pick<Row, 'code' | 'subject'> & { values: Record<string, string> }
+type Mode = 'off' | 'mock' | 'gemini'
+type Access = Record<'read' | 'write' | 'export', string[]>
+type Session = { classes: string[]; ai_mode: Mode; access: Access }
+const noAccess: Access = { read: [], write: [], export: [] }
+type Choices = { choices: Record<Result, string[]>; messages: Record<Result, string> }
+const modeLabels: Record<Mode, string> = { off: 'AI 꺼짐 · 직접 작성 가능', mock: 'Mock AI · 로컬 테스트', gemini: 'Gemini API · 외부 전송' }
 const names = ['학생코드', '과목 또는 영역', ...plan.map(([, label]) => label)]
 const importKeys = ['code', 'subject', ...plan.map(([key]) => key)]
-const blank = (classroom: string): Row => ({ classroom, code: '', subject: '', ...Object.fromEntries([...plan, ...results].map(([key]) => [key, ''])) })
+const blank = (classroom: string): Row => ({ classroom, code: '', subject: '', observation: '', revision: '', ...Object.fromEntries([...plan, ...results].map(([key]) => [key, ''])) })
 
-async function request<T>(path: string, body?: unknown): Promise<T> {
+async function request<T>(path: string, body?: unknown, requestId?: string): Promise<T> {
   const response = await fetch('/api/v1/' + path, body === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...(requestId ? { 'Request-Id': requestId } : {}) }, body: JSON.stringify(body),
+  }).catch(() => {
+    throw new Error('서버에 연결하지 못했습니다. 입력을 유지했습니다. 연결이 복구되면 같은 내용으로 다시 시도하세요.')
   })
-  const data = await response.json()
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '입력값과 개인정보 포함 여부를 확인하세요.')
+  const data = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : '서버 응답을 확인하지 못했습니다. 입력을 유지했습니다.')
   return data
 }
 
 export default function Home() {
   const [classes, setClasses] = useState<string[] | null>(null)
+  const [access, setAccess] = useState<Access>(noAccess)
+  const [mode, setMode] = useState<Mode>('off')
+  const [reviewed, setReviewed] = useState(false)
   const [row, setRow] = useState<Row>(blank(''))
   const [saved, setSaved] = useState<Row[]>([])
   const [choices, setChoices] = useState<Choices>()
   const [checked, setChecked] = useState<Record<string, string[]>>({})
   const [paste, setPaste] = useState('')
-  const [pending, setPending] = useState<Row[]>([])
+  const [pending, setPending] = useState<PendingRow[]>([])
+  const [loadedClass, setLoadedClass] = useState('')
+  const [reload, setReload] = useState(0)
+  const [dirty, setDirty] = useState(false)
+  const retry = useRef<{ payload: string; id: string }>()
+  const canWrite = access.write.includes(row.classroom)
+  const canExport = access.export.includes(row.classroom)
+  const documentAccess = { classroom: row.classroom, code: row.code, subject: row.subject }
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -41,22 +58,33 @@ export default function Home() {
   const [pages, setPages] = useState(1)
   const print = useRef<HTMLElement>(null)
 
-  function loadSession(data: { classes: string[] }) {
+  function loadSession(data: Session) {
     setClasses(data.classes)
+    setMode(data.ai_mode)
+    setAccess(data.access)
     setRow(blank(data.classes[0] || ''))
   }
 
   useEffect(() => {
-    request<{ classes: string[] }>('auth/me').then(loadSession).catch(() => setClasses([]))
+    request<Session>('auth/me').then(loadSession).catch(() => setClasses([]))
   }, [])
   useEffect(() => {
     let active = true
-    setSaved([])
+    setLoadedClass('')
     if (row.classroom) request<Row[]>('evaluations?classroom=' + encodeURIComponent(row.classroom))
-      .then(rows => { if (active) setSaved(rows) })
+      .then(rows => { if (active) { setSaved(rows); setLoadedClass(row.classroom) } })
       .catch(err => { if (active) setError(err.message) })
     return () => { active = false }
-  }, [row.classroom])
+  }, [row.classroom, reload])
+  useEffect(() => {
+    if (!dirty && !paste) return
+    function beforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', beforeUnload)
+    return () => window.removeEventListener('beforeunload', beforeUnload)
+  }, [dirty, paste])
   useLayoutEffect(() => {
     if (preview && print.current) setPages(Math.ceil(print.current.scrollHeight / (273 * 96 / 25.4)))
   }, [preview, row])
@@ -69,7 +97,15 @@ export default function Home() {
     finally { setBusy(false) }
   }
 
+  function canLeave() {
+    return (!dirty && !paste) || window.confirm('저장하지 않은 입력이 있습니다. 현재 입력을 닫을까요?')
+  }
+
   function edit(next: Row) {
+    if (!canLeave()) return
+    setDirty(false)
+    setReviewed(false)
+    setPaste('')
     setRow(next)
     setChoices(undefined)
     setChecked({})
@@ -78,9 +114,11 @@ export default function Home() {
   }
 
   function update(key: string, value: string) {
+    setDirty(true)
     setRow(old => ({ ...old, [key]: value }))
     if (!results.some(([result]) => result === key)) {
       setChoices(undefined)
+      setReviewed(false)
       setChecked({})
     }
   }
@@ -103,6 +141,10 @@ export default function Home() {
     let indices = importKeys.map((_, i) => i)
     if (cells[0].includes('학생코드')) {
       const header = cells.shift()!
+      if (header.some(label => /^(?:학생\s*)?(?:이름|성명)$/.test(label))) {
+        setError('이름 열을 지운 뒤 다시 붙여넣으세요.')
+        return
+      }
       indices = names.map(label => header.indexOf(label))
       if (indices[1] < 0) indices[1] = header.findIndex(name => ['과목', '영역'].includes(name))
     }
@@ -112,24 +154,42 @@ export default function Home() {
       setError('1~100행의 학생코드와 과목을 확인하세요. 이름 열이나 추가 열은 지운 뒤 다시 붙여넣으세요.')
       return
     }
-    setPending(cells.map(parts => ({ ...blank(row.classroom), ...Object.fromEntries(importKeys.map((key, i) => [key, parts[indices[i]] || ''])) })))
+    setPending(cells.map(parts => ({
+      values: Object.fromEntries(importKeys.flatMap((key, i) => indices[i] < 0 || parts[indices[i]] === undefined
+        ? [] : [[key, parts[indices[i]]]])),
+      code: parts[indices[0]],
+      subject: parts[indices[1]],
+    })))
   }
 
-  async function save(items: Row[]) {
-    await request('evaluations', items)
-    setSaved(await request('evaluations?classroom=' + encodeURIComponent(row.classroom)))
-    setPending([])
-    setPaste('')
-    setNotice(items.length + '행을 저장했습니다.')
+  async function save(items: Row[], fromPaste = false) {
+    const payload = JSON.stringify(items)
+    if (retry.current?.payload !== payload) retry.current = { payload, id: crypto.randomUUID() }
+    const response = await request<{ saved: number; items: Row[] }>('evaluations', items, retry.current.id)
+    retry.current = undefined
+    if (fromPaste) {
+      setPending([])
+      setPaste('')
+    } else {
+      setRow(response.items[0])
+      setDirty(false)
+    }
+    setSaved(previous => {
+      const batch = new Map(previous.map(item => [JSON.stringify([item.code, item.subject]), item]))
+      response.items.forEach(item => batch.set(JSON.stringify([item.code, item.subject]), item))
+      return [...batch.values()]
+    })
+    setNotice(response.saved + '행을 저장했습니다.')
   }
 
   function toggle(key: Result, sentence: string, selected: boolean) {
+    setDirty(true)
     const entries = checked[key] || []
     const next = selected ? [...entries, sentence] : entries.filter(value => value !== sentence)
     setChecked(old => ({ ...old, [key]: next }))
     setRow(old => {
       const lines = old[key].split('\n')
-      return { ...old, [key]: selected ? [...lines.filter(Boolean), sentence].join('\n') : lines.filter(line => line !== sentence).join('\n') }
+      return { ...old, [key]: selected ? [...new Set([...lines.filter(Boolean), sentence])].join('\n') : lines.filter(line => line !== sentence).join('\n') }
     })
   }
 
@@ -146,68 +206,105 @@ export default function Home() {
           <button className="primary" disabled={busy}>로그인</button>
           <a href="https://gespbs.com">PBSTeam 계정 관리</a>
         </form> : <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}>
-          <button onClick={() => void run(async () => { await request('auth/logout', {}); setClasses([]); edit(blank('')) })}>로그아웃</button>
+          <button onClick={() => {
+            if (!canLeave()) return
+            void run(async () => {
+              await request('auth/logout', {})
+              loadSession({ classes: [], ai_mode: 'off', access: noAccess })
+              setPaste('')
+              setPending([])
+              setSaved([])
+              setChoices(undefined)
+              setChecked({})
+              setDirty(false)
+              setReviewed(false)
+              setPreview(false)
+              retry.current = undefined
+            })
+          }}>로그아웃</button>
           <section>
             <label>학급<select value={row.classroom} onChange={e => edit(blank(e.target.value))}>
               {classes.map(value => <option key={value}>{value}</option>)}
             </select></label>
             <h2>학급 작성 현황</h2>
+            <button onClick={() => setReload(value => value + 1)}>목록 새로고침</button>
             <table><thead><tr><th>학생코드</th><th>과목·영역</th><th>11-2월</th><th>2학기</th></tr></thead>
-              <tbody>{saved.map(item => <tr key={JSON.stringify([item.code, item.subject])}>
+              <tbody>{(loadedClass === row.classroom ? saved : []).map(item => <tr key={JSON.stringify([item.code, item.subject])}>
                 <td><button onClick={() => edit(item)}>{item.code}</button></td><td>{item.subject}</td>
                 <td>{item.period_eval ? '작성' : '빈 칸'}</td><td>{item.semester_eval ? '작성' : '빈 칸'}</td>
               </tr>)}</tbody>
             </table>
-            <button onClick={() => edit(blank(row.classroom))}>새 평가</button>
+            <button disabled={!canWrite} onClick={() => edit(blank(row.classroom))}>새 평가</button>
           </section>
-          <section>
+          {canWrite && <section>
             <h2>여러 명 붙여넣기</h2>
             <p>복사할 열 순서 — {names.join(' · ')}. 학생 이름 열을 먼저 지워 주세요.</p>
             <label>탭으로 구분한 계획<textarea value={paste} onChange={event => { setPaste(event.target.value); setPending([]) }} /></label>
             <button onClick={parsePaste}>저장 전 확인</button>
             {pending.length > 0 && <>
               <ul>{pending.map((item, index) => <li key={index}>{item.code} · {item.subject}</li>)}</ul>
-              <button onClick={() => void run(() => save(pending.map(item => {
+              <button disabled={loadedClass !== row.classroom} onClick={() => void run(() => save(pending.map(item => {
                 const existing = saved.find(candidate => candidate.code === item.code && candidate.subject === item.subject)
-                return existing ? { ...item, period_eval: existing.period_eval, semester_eval: existing.semester_eval } : item
-              })))}>계획 {pending.length}행 저장</button>
+                return { ...(existing ?? blank(row.classroom)), ...item.values, code: item.code, subject: item.subject }
+              }), true))}>계획 {pending.length}행 저장</button>
             </>}
-          </section>
+          </section>}
           <section>
             <h2>2학기 계획과 11-2월 계획</h2>
             <div className="grid">
-              <label>학생코드<input inputMode="numeric" maxLength={4} value={row.code} onChange={event => update('code', event.target.value)} /></label>
-              <label>과목 또는 영역<input maxLength={60} value={row.subject} onChange={event => update('subject', event.target.value)} /></label>
-              {plan.map(([key, label]) => <label key={key}>{label}<textarea value={row[key]} onChange={event => update(key, event.target.value)} /></label>)}
+              <label>학생코드<input inputMode="numeric" maxLength={4} readOnly={!canWrite || !!row.revision} value={row.code} onChange={event => update('code', event.target.value)} /></label>
+              <label>과목 또는 영역<input maxLength={60} readOnly={!canWrite || !!row.revision} value={row.subject} onChange={event => update('subject', event.target.value)} /></label>
+              {plan.map(([key, label]) => <label key={key}>{label}<textarea readOnly={!canWrite} value={row[key]} onChange={event => update(key, event.target.value)} /></label>)}
             </div>
-            <button className="primary" onClick={() => void run(async () => {
-              setChoices(await request('evaluations/draft', row))
-            })}>AI로 평가 문장 예시 만들기</button>
-            <p>실제 수행에 맞는 예시를 고른 뒤 관찰 결과와 횟수를 고쳐 주세요.</p>
+          </section>
+          <section>
+            <h2>11-2월 관찰 근거</h2>
+            <label>관찰 기록
+              <textarea readOnly={!canWrite} maxLength={4000} value={row.observation} onChange={event => update('observation', event.target.value)} />
+            </label>
+            <p>한 줄에 관찰 한 건을 적으세요. 활동 상황, 실제 반응, 의사소통 방식, 촉구와 확인한 횟수를 기록합니다.</p>
+            <p>{modeLabels[mode]}</p>
+            {mode === 'gemini' && <label>
+              <input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} />
+              Gemini로 보내는 목표·평가 계획·관찰·8-10월 평가에서 이름과 식별정보를 제거했습니다.
+            </label>}
+            <button className="primary" disabled={!canWrite || mode === 'off' || (mode === 'gemini' && !reviewed)}
+              onClick={() => void run(async () => {
+                setChoices(await request('evaluations/draft?reviewed=' + reviewed, row))
+              })}>AI로 평가 초안 고르기</button>
+            <p>초안에 쓸 관찰을 고르고 문장을 다듬으세요.</p>
           </section>
           {results.map(([key, label]) => <section key={key}>
             <h2>{label}</h2>
             <details><summary>예시 문장 고르기</summary>
               {['○○ 상황에서 ○○을 독립적으로 수행함.', '○○ 촉구 후 ○회 중 ○회 수행함.', '○○ 단계에서 지원이 필요해 다음 기간에 이어 지도함.'].map(sentence =>
-                <label key={sentence}><input type="checkbox" checked={(checked[key] || []).includes(sentence)} onChange={event => toggle(key, sentence, event.target.checked)} /> {sentence}</label>)}
+                <label key={sentence}><input type="checkbox" disabled={!canWrite} checked={(checked[key] || []).includes(sentence)} onChange={event => toggle(key, sentence, event.target.checked)} /> {sentence}</label>)}
             </details>
-            {choices?.[key].map((group, index) => <details key={levels[index]} open={index === 0}>
-              <summary>{levels[index]}</summary>
-              {group.map(sentence => <label key={sentence}><input type="checkbox" checked={(checked[key] || []).includes(sentence)} onChange={event => toggle(key, sentence, event.target.checked)} /> {sentence}</label>)}
-            </details>)}
-            <label>평가 문장<textarea value={row[key]} onChange={event => update(key, event.target.value)} /></label>
-            <button onClick={() => void run(async () => { await navigator.clipboard.writeText(row[key]); setNotice(label + '을 복사했습니다.') })}>나이스용 복사</button>
+            {choices?.messages[key] && <p>{choices.messages[key]}</p>}
+            {!!choices?.choices[key].length && <details open>
+              <summary>관찰 근거로 만든 초안</summary>
+              {choices.choices[key].map(sentence => <label key={sentence}>
+                <input type="checkbox" disabled={!canWrite} checked={(checked[key] || []).includes(sentence)}
+                  onChange={event => toggle(key, sentence, event.target.checked)} /> {sentence}
+              </label>)}
+            </details>}
+            <label>평가 문장<textarea readOnly={!canWrite} value={row[key]} onChange={event => update(key, event.target.value)} /></label>
+            <button disabled={!canExport || !row[key] || !row.code || !row.subject} onClick={() => void run(async () => {
+              await navigator.clipboard.writeText(row[key])
+              setNotice(label + '을 복사했습니다.')
+              await request('evaluations/print-audit?format=copy', documentAccess)
+             })}>나이스용 복사</button>
             <small>{Array.from(row[key]).length}자 · 나이스 제한 확인 필요</small>
           </section>)}
-          <button className="primary" onClick={() => void run(() => save([row]))}>평가 저장</button>
-          <button onClick={() => setPreview(value => !value)}>{preview ? '미리보기 닫기' : 'A4 미리보기'}</button>
+          <button className="primary" disabled={!canWrite || loadedClass !== row.classroom} onClick={() => void run(() => save([row]))}>평가 저장</button>
+          <button disabled={!canExport || !row.code || !row.subject} onClick={() => setPreview(value => !value)}>{preview ? '미리보기 닫기' : 'A4 미리보기'}</button>
           {preview && <>
             <span>예상 {pages}쪽</span>
-            <button onClick={() => void run(async () => { await request('evaluations/print-audit', {}); window.print() })}>인쇄</button>
+            <button onClick={() => void run(async () => { await request('evaluations/print-audit', documentAccess); window.print() })}>인쇄</button>
             <button onClick={() => void run(async () => {
               const document = print.current
               if (!document) return
-              await request('evaluations/print-audit?format=hwpx', {})
+              await request('evaluations/print-audit?format=hwpx', documentAccess)
               await downloadHwpxFromDom(document, '2026학년도 2학기 평가')
               setNotice('HWPX 파일을 저장했습니다.')
             })}>HWPX 저장</button>

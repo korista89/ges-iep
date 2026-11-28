@@ -35,11 +35,12 @@ def get_sheets_client() -> Optional[gspread.Client]:
             creds_dict = json.loads(env_creds)
             creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_dict, scope)
             _sheets_client = ResilientClient(gspread.authorize(creds))
+            _sheets_client.set_timeout((5, 20))
             return _sheets_client
         except SheetUnavailable:
             raise
-        except Exception as e:
-            logger.error(f"Error loading credentials from env: {e}")
+        except Exception:
+            logger.error("Invalid Google service account environment configuration")
             return None
 
     # 2. Local credentials file (Development)
@@ -47,11 +48,12 @@ def get_sheets_client() -> Optional[gspread.Client]:
         try:
             creds = ServiceAccountCredentials.from_json_keyfile_name(settings.GOOGLE_CREDENTIALS_FILE, scope)
             _sheets_client = ResilientClient(gspread.authorize(creds))
+            _sheets_client.set_timeout((5, 20))
             return _sheets_client
         except SheetUnavailable:
             raise
-        except Exception as e:
-            logger.error(f"Error loading credentials file: {e}")
+        except Exception:
+            logger.error("Invalid Google service account file configuration")
             return None
 
     logger.warning(f"Warning: Google credentials not found (Env var or {settings.GOOGLE_CREDENTIALS_FILE})")

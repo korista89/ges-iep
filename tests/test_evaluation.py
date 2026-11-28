@@ -1,67 +1,255 @@
+import json
+import os
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
+import gspread
+import httpx
 from fastapi.testclient import TestClient
 
 from app import main
+from app.services import evaluation_draft
+from evaluation_cases import CASES
+
+
+class Sheet:
+    def __init__(self, *rows):
+        self.rows = list(rows)
+        self.col_count = len(rows[0]) if rows else 0
+        self.fail_after_append = False
+        self.concurrent_append = False
+
+    def get_all_values(self):
+        return [row[:] for row in self.rows]
+
+    def row_values(self, index):
+        return self.rows[index - 1] if index <= len(self.rows) else []
+
+    def add_cols(self, count):
+        self.col_count += count
+
+    def update(self, *, values, **kwargs):
+        self.rows[:1] = values
+
+    def append_rows(self, rows, **kwargs):
+        if self.concurrent_append:
+            first = rows[0][:]
+            first[main.HEADERS.index("저장ID")] = str(uuid4())
+            first[main.HEADERS.index("묶음행수")] = "1"
+            first[main.HEADERS.index("11-2월 평가")] = "먼저 저장한 문장"
+            self.rows.append(first)
+        self.rows.extend(rows)
+        if self.fail_after_append:
+            raise main.RequestException("가상 통신 오류")
+
+    def append_row(self, row, **kwargs):
+        self.append_rows([row], **kwargs)
+
+
+class Book:
+    def __init__(self, **tabs):
+        self.tabs = tabs
+
+    def worksheet(self, title):
+        if title not in self.tabs:
+            raise gspread.WorksheetNotFound(title)
+        return self.tabs[title]
+
+    def add_worksheet(self, title, **kwargs):
+        sheet = self.tabs[title] = Sheet()
+        sheet.col_count = kwargs.get("cols", 0)
+        return sheet
 
 
 class EvaluationTest(unittest.TestCase):
     def setUp(self):
-        self.config = patch.multiple(
+        self.users = Book(Users=Sheet(
+            ["ID", "Password", "Role", "ClassID", "Active", "PwExpires", "AssignedClasses", "Roles"],
+            ["qa", "qa-test-only", "teacher", "411", "true", "", "", ""],
+            ["other", "qa-test-only", "teacher", "412", "true", "", "", ""],
+            ["admin-qa", "qa-test-only", "admin", "", "true", "", "", ""],
+        ))
+        self.book = Book()
+        config = patch.multiple(
             main.settings,
             SHEET_URL="https://docs.google.com/spreadsheets/d/evaluation-test/edit",
             ACCOUNTS_SHEET_URL="https://docs.google.com/spreadsheets/d/accounts-test/edit",
-            AUTH_SECRET="x" * 48,
+            AUTH_SECRET="x" * 48, ENVIRONMENT="development",
         )
-        self.config.start()
-        self.addCleanup(self.config.stop)
+        env = patch.dict(os.environ, {"IEP_AI_MODE": "mock", "IEP_PILOT_GRANTS_JSON": "", "GEMINI_API_KEY": ""})
+        connection = patch.object(main, "get_sheets_client", return_value=self)
+        for active in (config, env, connection):
+            active.start()
+            self.addCleanup(active.stop)
+        self.browser = self.enterContext(TestClient(main.app))
+
+    def open_by_key(self, key):
+        self.assertEqual(key, "accounts-test")
+        return self.users
+
+    def open_by_url(self, url):
+        self.assertEqual(url, main.settings.SHEET_URL)
+        return self.book
+
+    def login(self, account="qa"):
+        return self.browser.post("/api/v1/auth/login", json={"user_id": account, "password": "qa-test-only"})
+
+    def row(self, index=0, **kwargs):
+        code, subject, current, goal, observation, previous = CASES[index]
+        return dict({"classroom": "고1-1", "code": code, "subject": subject, "current": current,
+                     "goal": goal, "semester_goal": goal, "observation": observation, "previous": previous}, **kwargs)
+
+    def save(self, *rows, request_id=None):
+        return self.browser.post("/api/v1/evaluations", json=rows, headers={"Request-Id": request_id or str(uuid4())})
+
+    def records(self):
+        response = self.browser.get("/api/v1/evaluations", params={"classroom": "고1-1"})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def draft(self, row, reviewed=False):
+        return self.browser.post("/api/v1/evaluations/draft", params={"reviewed": reviewed}, json=row)
 
     def test_sheet_safety(self):
-        with patch.object(main.settings, "SHEET_URL", ""):
-            with self.assertRaises(ValueError):
-                main.settings.validate()
-        with patch.object(main.settings, "SHEET_URL", main.settings.ACCOUNTS_SHEET_URL + "?gid=2"):
-            with self.assertRaises(ValueError):
-                main.settings.validate()
+        for invalid in ("", main.settings.ACCOUNTS_SHEET_URL + "?gid=2"):
+            with self.subTest(invalid=invalid), patch.object(main.settings, "SHEET_URL", invalid):
+                with self.assertRaises(ValueError):
+                    main.settings.validate()
 
-    @patch.object(main, "audit")
-    @patch.object(main, "account")
-    @patch.object(main, "worksheet")
-    @patch.object(main, "open_main_sheet")
-    @patch.object(main, "client")
-    @patch.object(main, "_call_llm")
-    def test_three_students(self, llm, connection, book, worksheet, account, audit):
-        account.return_value = {"ID": "test", "Password": "test password", "Role": "teacher", "ClassID": "411"}
-        students = [
-            ("9001", "교내 매점에서 문장으로 물품을 요청한다."),
-            ("9002", "간식 시간에 두 사진 중 원하는 항목을 가리킨다."),
-            ("9003", "개별 과제에서 도움 상징을 눌러 지원을 요청한다."),
-        ]
-        rows = []
-        for code, goal in students:
-            rows.append({"code": code, "classroom": "고1-1", "subject": "의사소통",
-                         "semester_goal": goal, "goal": goal, "criteria": "5회 중 4회"})
-        worksheet.return_value.append_rows.side_effect = lambda rows, **_: setattr(
-            book.return_value.worksheet.return_value.get_all_values, "return_value", [main.HEADERS, *rows]
-        )
-        with TestClient(main.app) as browser:
-            self.assertEqual(browser.get("/api/v1/auth/me").status_code, 401)
-            self.assertEqual(browser.post("/api/v1/auth/login", json={"user_id": "test", "password": "test password"}).status_code, 200)
-            self.assertEqual(browser.get("/api/v1/evaluations", params={"classroom": "고1-2"}).status_code, 403)
-            for row in rows:
-                groups = [[f"{row['goal']} ○○회 수행함. 확인 항목 {g + 1}-{i + 1}을 기록함." for i in range(3)] for g in range(4)]
-                llm.return_value = {key: groups for key in ("period_eval", "semester_eval")}
-                response = browser.post("/api/v1/evaluations/draft", json=row)
-                self.assertEqual(response.status_code, 200)
-                self.assertNotIn(row["code"], llm.call_args.args[0])
-                for values in response.json().values():
-                    self.assertEqual(sum(map(len, values)), 12)
-                row["period_eval"] = response.json()["period_eval"][0][0]
-            result = browser.post("/api/v1/evaluations", json=rows)
-            self.assertEqual(result.json(), {"saved": 3})
-            response = browser.get("/api/v1/evaluations", params={"classroom": "고1-1"})
-            self.assertEqual([item["code"] for item in response.json()], [item["code"] for item in rows])
-            rejected = browser.post("/api/v1/evaluations", json=[{**rows[0], "goal": "이름: 예시"}])
+    def test_mock_drafts_and_no_evidence(self):
+        self.assertEqual(self.login().json()["ai_mode"], "mock")
+        for index, (code, _, _, _, observation, previous) in enumerate(CASES):
+            with self.subTest(code=code):
+                result = self.draft(self.row(index))
+                self.assertEqual(result.status_code, 200, result.text)
+                data = result.json()
+                self.assertEqual(data["mode"], "mock")
+                self.assertEqual(data["choices"]["period_eval"], [observation])
+                if previous:
+                    self.assertEqual(data["choices"]["semester_eval"], ["11-2월: " + observation, "8-10월: " + previous])
+                else:
+                    self.assertEqual(data["choices"]["semester_eval"], [])
+                    self.assertIn("근거", data["messages"]["semester_eval"])
+        with patch.object(evaluation_draft, "_call_llm") as llm:
+            result = self.draft(self.row(observation="\n "))
+            self.assertEqual(result.status_code, 422)
+            llm.assert_not_called()
+
+    def test_gemini_payload_and_rejection(self):
+        self.login()
+        with patch.dict(os.environ, {"IEP_AI_MODE": "gemini", "GEMINI_API_KEY": "test-only"}), \
+                patch.object(evaluation_draft, "_call_llm") as llm:
+            self.assertEqual(self.draft(self.row()).status_code, 422)
+            rejected = self.draft(self.row(observation="성명: 가상정보"), reviewed=True)
             self.assertEqual(rejected.status_code, 422)
-            self.assertNotIn("이름: 예시", rejected.text)
+            self.assertNotIn("가상정보", rejected.text)
+            llm.assert_not_called()
+            llm.return_value = {"period_eval": [1], "semester_eval": [2, 1]}
+            result = self.draft(self.row(observation="9001 코드. " + CASES[0][4], period_eval="저장된 문장"), reviewed=True)
+            self.assertEqual(result.status_code, 200, result.text)
+            prompt = llm.call_args.args[0]
+            self.assertNotIn("9001", prompt)
+            self.assertNotIn("고1-1", prompt)
+            self.assertNotIn("저장된 문장", prompt)
+            self.assertNotIn(CASES[0][2], prompt)
+            self.assertIn("[번호 삭제]", prompt)
+            for bad in ({"period_eval": [2], "semester_eval": []},
+                        {"period_eval": ["1"], "semester_eval": []},
+                        {"period_eval": [1], "semester_eval": [1]},
+                        {"period_eval": [1, 1], "semester_eval": []}):
+                llm.return_value = bad
+                self.assertEqual(self.draft(self.row(), reviewed=True).status_code, 502)
+            llm.return_value = {"period_eval": [], "semester_eval": []}
+            result = self.draft(self.row(), reviewed=True)
+            self.assertEqual(result.json()["choices"]["period_eval"], [])
+
+    def test_gemini_transport_errors(self):
+        self.login()
+        request = httpx.Request("POST", "https://example.test")
+        with patch.dict(os.environ, {"IEP_AI_MODE": "gemini", "GEMINI_API_KEY": "test-only"}), \
+                patch.object(evaluation_draft.httpx, "post") as post:
+            for error, status in (
+                (httpx.ConnectTimeout("private", request=request), 504),
+                (httpx.ConnectError("private", request=request), 503),
+                (None, 429), (None, 403), (None, 503), (None, 502),
+            ):
+                with self.subTest(status=status, error=type(error)):
+                    post.side_effect = error
+                    provider_status = 200 if status == 502 else status
+                    post.return_value = httpx.Response(provider_status, text="private", request=request)
+                    response = self.draft(self.row(), reviewed=True)
+                    expected = 503 if status == 403 else status
+                    self.assertEqual(response.status_code, expected, response.text)
+                    self.assertNotIn("private", response.text)
+            post.return_value = httpx.Response(200, request=request, json={"candidates": [{
+                "finishReason": "STOP", "content": {"parts": [{"text": '{"period_eval":[1],"semester_eval":[1,2]}'}]},
+            }]})
+            self.assertEqual(self.draft(self.row(), reviewed=True).status_code, 200)
+
+    def test_role_scope_api(self):
+        self.assertEqual(self.browser.get("/api/v1/auth/me").status_code, 401)
+        self.assertEqual(self.login().status_code, 200)
+        self.assertEqual(self.browser.get("/api/v1/evaluations", params={"classroom": "고1-2"}).status_code, 403)
+        forbidden = self.row(classroom="고1-2")
+        self.assertEqual(self.save(forbidden).status_code, 403)
+        self.assertEqual(self.draft(forbidden).status_code, 403)
+        self.assertEqual(self.browser.post("/api/v1/evaluations/print-audit", json=forbidden).status_code, 403)
+        self.assertNotIn("2026평가", self.book.tabs)
+        with patch.object(main.settings, "ENVIRONMENT", "production"):
+            self.assertEqual(self.login("admin-qa").status_code, 403)
+        grant = {"qa": {"read": ["고1-1", "고1-2"], "write": [], "export": []}}
+        with patch.dict(os.environ, {"IEP_PILOT_GRANTS_JSON": json.dumps(grant)}):
+            self.assertEqual(self.login().json()["access"]["read"], ["고1-1"])
+            self.assertEqual(self.records(), [])
+            self.assertEqual(self.save(self.row()).status_code, 403)
+            self.assertEqual(self.draft(self.row()).status_code, 403)
+            self.assertEqual(self.browser.post("/api/v1/evaluations/print-audit", json=self.row()).status_code, 403)
+        self.users.worksheet("Users").rows[1][4] = " false "
+        self.assertEqual(self.browser.get("/api/v1/auth/me").status_code, 401)
+        self.assertEqual(len(self.users.worksheet("Users").rows), 4)
+
+    def test_save_retry_and_stale_revision(self):
+        self.login()
+        rows = [self.row(i) for i in range(3)]
+        request_id = str(uuid4())
+        response = self.save(*rows, request_id=request_id)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.save(*rows, request_id=request_id).json(), response.json())
+        self.assertEqual(self.save(self.row(goal="다른 목표"), *rows[1:], request_id=request_id).status_code, 409)
+        self.assertEqual(len(self.book.worksheet("2026평가").rows), 4)
+        self.assertEqual([row["code"] for row in self.records()], [row["code"] for row in rows])
+        first = self.records()[0]
+        self.assertEqual(self.save({**first, "period_eval": "새 문장"}).status_code, 200)
+        self.assertEqual(self.save({**first, "period_eval": "지난 창의 문장"}).status_code, 409)
+        self.assertEqual(self.records()[0]["period_eval"], "새 문장")
+        sheet = self.book.worksheet("2026평가")
+        sheet.fail_after_append = True
+        retry_id = str(uuid4())
+        third = self.row(3)
+        self.assertEqual(self.save(third, request_id=retry_id).status_code, 503)
+        self.assertEqual(self.save(third, request_id=retry_id).status_code, 200)
+        self.assertEqual(len([r for r in self.records() if r["code"] == third["code"]]), 1)
+        self.assertEqual(self.save(self.row(4), self.row(4)).status_code, 400)
+
+    def test_interleaved_save_rejects_whole_batch(self):
+        self.login()
+        self.save(self.row())
+        sheet = self.book.worksheet("2026평가")
+        sheet.concurrent_append = True
+        current = self.records()[0]
+        losing = self.save({**current, "period_eval": "늦게 저장한 문장"}, self.row(1))
+        self.assertEqual(losing.status_code, 409, losing.text)
+        self.assertEqual(len(self.records()), 1)
+        self.assertEqual(self.records()[0]["period_eval"], "먼저 저장한 문장")
+
+    def test_legacy_worksheet_preserves_data(self):
+        self.login()
+        legacy = self.row(period_eval="기존 평가")
+        values = ["2026", "2", *(legacy.get(field, "") for field in main.FIELDS if field != "observation")]
+        ws = self.book.tabs["2026평가"] = Sheet(main.LEGACY_HEADERS, values)
+        self.assertEqual(self.records()[0]["period_eval"], "기존 평가")
+        self.assertEqual(self.records()[0]["revision"], "legacy-2")
+        self.assertEqual(self.save(self.row(1)).status_code, 200)
+        self.assertEqual(ws.rows[0], main.HEADERS)
+        self.assertEqual(self.records()[0]["period_eval"], "기존 평가")
