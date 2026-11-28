@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+gspread
+oauth2client
+argon2-cffi
+PyJWT
+python-dotenv
+httpx
