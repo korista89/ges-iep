@@ -77,15 +77,15 @@ async def invalid_input(request, exc):
     )
 
 
-def client():
-    connection = get_sheets_client()
+def client(*, readonly=False):
+    connection = get_sheets_client(readonly=True) if readonly else get_sheets_client()
     if connection is None:
         raise HTTPException(503, "시트 자격 증명이 필요합니다.")
     return connection
 
 
 def account(user_id):
-    rows = client().open_by_key(sheet_id(settings.ACCOUNTS_SHEET_URL)).worksheet("Users").get_all_values()
+    rows = client(readonly=True).open_by_key(sheet_id(settings.ACCOUNTS_SHEET_URL)).worksheet("Users").get_all_values()
     if not rows or not {"ID", "Password"} <= set(rows[0]):
         raise HTTPException(503, "계정 시트의 머리글을 확인하세요.")
     id_index = rows[0].index("ID")

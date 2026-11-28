@@ -9,55 +9,39 @@ import gspread
 from gspread.utils import extract_id_from_url
 from oauth2client.service_account import ServiceAccountCredentials
 from app.core.config import settings
-from app.adapters.sheets.resilience import ResilientClient, SheetUnavailable
+from app.adapters.sheets.resilience import ResilientClient
 
 logger = logging.getLogger(__name__)
 
-_sheets_client = None
+_sheets_clients: dict[bool, ResilientClient] = {}
 _cache: Dict[str, Dict[str, Any]] = {}
-CACHE_TTL = 60  # 60 seconds default TTL
+CACHE_TTL = 60
 
-def get_sheets_client() -> Optional[gspread.Client]:
-    """
-    Authenticates with Google Sheets API and returns the authorized client.
-    Prioritizes GOOGLE_SERVICE_ACCOUNT_JSON env var, fallbacks to local credentials file.
-    """
-    global _sheets_client
-    if _sheets_client is not None:
-        return _sheets_client
 
-    scope = ['https://spreadsheets.google.com/feeds', 'https://www.googleapis.com/auth/drive']
-
-    # 1. Environment variable (Production / Vercel)
-    env_creds = os.environ.get('GOOGLE_SERVICE_ACCOUNT_JSON')
-    if env_creds:
-        try:
-            creds_dict = json.loads(env_creds)
-            creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_dict, scope)
-            _sheets_client = ResilientClient(gspread.authorize(creds))
-            _sheets_client.set_timeout((5, 20))
-            return _sheets_client
-        except SheetUnavailable:
-            raise
-        except Exception:
-            logger.error("Invalid Google service account environment configuration")
+def get_sheets_client(*, readonly: bool = False) -> Optional[ResilientClient]:
+    """Use separate OAuth scopes for the account reader and the IEP writer."""
+    cached = _sheets_clients.get(readonly)
+    if cached is not None:
+        return cached
+    scope = "https://www.googleapis.com/auth/spreadsheets"
+    if readonly:
+        scope += ".readonly"
+    env_creds = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
+    try:
+        if env_creds:
+            creds = ServiceAccountCredentials.from_json_keyfile_dict(json.loads(env_creds), [scope])
+        elif settings.GOOGLE_CREDENTIALS_FILE.is_file():
+            creds = ServiceAccountCredentials.from_json_keyfile_name(str(settings.GOOGLE_CREDENTIALS_FILE), [scope])
+        else:
+            logger.warning("Google service account credentials are missing")
             return None
-
-    # 2. Local credentials file (Development)
-    if os.path.exists(settings.GOOGLE_CREDENTIALS_FILE):
-        try:
-            creds = ServiceAccountCredentials.from_json_keyfile_name(settings.GOOGLE_CREDENTIALS_FILE, scope)
-            _sheets_client = ResilientClient(gspread.authorize(creds))
-            _sheets_client.set_timeout((5, 20))
-            return _sheets_client
-        except SheetUnavailable:
-            raise
-        except Exception:
-            logger.error("Invalid Google service account file configuration")
-            return None
-
-    logger.warning(f"Warning: Google credentials not found (Env var or {settings.GOOGLE_CREDENTIALS_FILE})")
-    return None
+        connection = ResilientClient(gspread.authorize(creds))
+        connection.set_timeout((5, 20))
+    except Exception:
+        logger.error("Invalid Google service account configuration")
+        return None
+    _sheets_clients[readonly] = connection
+    return connection
 
 
 def current_sheet_url() -> str:
