@@ -1,0 +1,23 @@
+# 비밀값
+.env
+.env.*
+!.env.example
+**/service_account*.json
+# 원자료·학생 자료는 저장소에 넣지 않는다(공통 지침 3장)
+*.hwp
+*.hwpx
+!frontend/public/hwpx-base/**
+*.pdf
+*.xlsx
+*.xls
+*.csv
+*.docx
+data/
+raw/
+# 빌드
+node_modules/
+.next/
+.venv/
+__pycache__/
+*.pyc
+.vercel/
