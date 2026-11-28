@@ -84,10 +84,15 @@ def client(*, readonly=False):
     return connection
 
 
-def account(user_id):
+def user_rows():
     rows = client(readonly=True).open_by_key(sheet_id(settings.ACCOUNTS_SHEET_URL)).worksheet("Users").get_all_values()
     if not rows or not {"ID", "Password"} <= set(rows[0]):
         raise HTTPException(503, "계정 시트의 머리글을 확인하세요.")
+    return rows
+
+
+def account(user_id):
+    rows = user_rows()
     id_index = rows[0].index("ID")
     matches = [row for row in rows[1:] if len(row) > id_index and row[id_index].strip() == user_id]
     row = dict(zip(rows[0], matches[0])) if len(matches) == 1 else None
@@ -163,9 +168,27 @@ def check_expiration(row):
 
 def session_info(user):
     access = permissions(user)
-    if not access["read"]:
-        raise HTTPException(403, "이 계정에 승인된 시범 학급이 없습니다.")
     return {"classes": access["read"], "access": access, "ai_mode": ai_mode()}
+
+
+@app.get("/api/v1/auth/accounts")
+def login_accounts():
+    rows = user_rows()
+    result = []
+    for values in rows[1:]:
+        row = dict(zip(rows[0], values))
+        identifier = row.get("ID", "").strip()
+        if not identifier or row.get("Active", "").strip().lower() in {"false", "0", "inactive", "x", "no"}:
+            continue
+        prof = account_profile(row)
+        if prof["group"] == "DEPT_HEAD" or "afterschool" in prof["roles"]:
+            tab = "staff"
+        elif prof["group"] in {"ADMIN", "PBST_STAFF"}:
+            tab = "admin"
+        else:
+            tab = "teacher"
+        result.append({"id": identifier, "tab": tab})
+    return result
 
 
 @app.post("/api/v1/auth/login")

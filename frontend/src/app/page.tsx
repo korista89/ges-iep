@@ -1,6 +1,6 @@
 'use client'
 
-import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { downloadHwpxFromDom } from './lib/hwpx'
 import { parseTsv } from './lib/tsv'
 
@@ -66,7 +66,14 @@ export default function Home() {
   }
 
   useEffect(() => {
-    request<Session>('auth/me').then(loadSession).catch(() => setClasses([]))
+    fetch('/api/v1/auth/me', { cache: 'no-store' }).then(async response => {
+      if (response.status === 401) {
+        window.location.replace('/login')
+        return
+      }
+      if (!response.ok) throw new Error()
+      loadSession(await response.json())
+    }).catch(() => setError('계정 정보를 확인하지 못했습니다. 잠시 뒤 새로고침해 주세요.'))
   }, [])
   useEffect(() => {
     let active = true
@@ -121,12 +128,6 @@ export default function Home() {
       setReviewed(false)
       setChecked({})
     }
-  }
-
-  function login(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const data = new FormData(event.currentTarget)
-    void run(async () => loadSession(await request('auth/login', Object.fromEntries(data))))
   }
 
   function parsePaste() {
@@ -200,17 +201,15 @@ export default function Home() {
         <h1>2026 평가 도우미</h1>
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
-        {classes === null ? <p>로그인 상태 확인 중</p> : classes.length === 0 ? <form onSubmit={login}>
-          <label>아이디<input name="user_id" autoComplete="username" required /></label>
-          <label>비밀번호<input name="password" type="password" autoComplete="current-password" required /></label>
-          <button className="primary" disabled={busy}>로그인</button>
-          <a href="https://gespbs.com">PBSTeam 계정 관리</a>
-        </form> : <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}>
+        {classes === null ? <p>로그인 상태 확인 중</p> : classes.length === 0 ? <section>
+          <p>로그인했습니다. 현재 이 계정에 배정된 IEP 시범 학급이 없습니다.</p>
+          <button onClick={() => void run(async () => { await request('auth/logout', {}); window.location.replace('/login') })}>로그아웃</button>
+        </section> : <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}>
           <button onClick={() => {
             if (!canLeave()) return
             void run(async () => {
               await request('auth/logout', {})
-              loadSession({ classes: [], ai_mode: 'off', access: noAccess })
+              window.location.replace('/login')
               setPaste('')
               setPending([])
               setSaved([])

@@ -82,7 +82,7 @@ class EvaluationTest(unittest.TestCase):
         for active in (config, env, connection):
             active.start()
             self.addCleanup(active.stop)
-        self.browser = self.enterContext(TestClient(main.app))
+        self.browser = self.enterContext(TestClient(main.app, base_url="https://testserver"))
 
     def open_by_key(self, key):
         self.assertEqual(key, "accounts-test")
@@ -187,6 +187,12 @@ class EvaluationTest(unittest.TestCase):
             }]})
             self.assertEqual(self.draft(self.row(), reviewed=True).status_code, 200)
 
+    def test_public_login_choices(self):
+        self.users.worksheet("Users").rows[2][4] = "false"
+        response = self.browser.get("/api/v1/auth/accounts")
+        self.assertEqual(response.json(), [{"id": "qa", "tab": "teacher"}, {"id": "admin-qa", "tab": "admin"}])
+        self.assertEqual(self.browser.get("/api/v1/evaluations", params={"classroom": "고1-1"}).status_code, 401)
+
     def test_role_scope_api(self):
         self.assertEqual(self.browser.get("/api/v1/auth/me").status_code, 401)
         self.assertEqual(self.login().status_code, 200)
@@ -197,7 +203,8 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(self.browser.post("/api/v1/evaluations/print-audit", json=forbidden).status_code, 403)
         self.assertNotIn("2026평가", self.book.tabs)
         with patch.object(main.settings, "ENVIRONMENT", "production"):
-            self.assertEqual(self.login("admin-qa").status_code, 403)
+            self.assertEqual(self.login("admin-qa").json()["classes"], [])
+            self.assertEqual(self.save(self.row()).status_code, 403)
         grant = {"qa": {"read": ["고1-1", "고1-2"], "write": [], "export": []}}
         with patch.dict(os.environ, {"IEP_PILOT_GRANTS_JSON": json.dumps(grant)}):
             self.assertEqual(self.login().json()["access"]["read"], ["고1-1"])
