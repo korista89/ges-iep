@@ -288,3 +288,24 @@ def summarize_trials_for_draft(trial_rows: list[dict[str, Any]], period: str, cr
     return [
         f"{period} 모니터링 시행기록({len(valid)}일)에서 {mode_str} 방식으로 {total}회 중 {ok}회 수행함(평균 {prompt_label}, {status})."
     ]
+
+
+def save_trial_record(ws, record: dict[str, Any], actor: str) -> dict[str, Any]:
+    timestamp = now_kst().isoformat()
+    ws.append_row(
+        [
+            record["year"],
+            record["semester"],
+            record["classroom"],
+            record["code"],
+            record["domain"],
+            record["period"],
+            str(record["criterion_pct"]),
+            json.dumps(record["rows"], ensure_ascii=False),
+            record["adjustment_note"],
+            timestamp,
+            actor,
+        ],
+        value_input_option="RAW",
+    )
+    return {**record, "saved_at": timestamp}

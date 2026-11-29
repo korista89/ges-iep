@@ -29,11 +29,13 @@ from app.services.iep_docs import (
     IEP_PERIOD_HEADERS,
     IEP_PERIODS_BY_SEMESTER,
     STUDENT_PROFILE_HEADERS,
+    TRIAL_HEADERS,
     read_iep_plans,
     read_student_profiles,
     read_trial_records,
     save_iep_plan,
     save_student_profile,
+    save_trial_record,
     summarize_trials_for_draft,
 )
 from app.services.roster import TITLE, read_roster, source_roster, sync_roster
@@ -559,3 +561,59 @@ def iep_evaluation_draft(item: IepPlanInput, user=Depends(current_user)):
         messages["semester_eval"] = f"학기 평가 초안을 만들려면 {p1}과 {p2}의 기간 평가(또는 시행기록)가 모두 필요합니다."
 
     return {"mode": mode, "choices": choices, "messages": messages}
+
+
+class TrialRowInput(BaseModel):
+    date: str = ""
+    trials: list[Literal["", "O", "X"]] = Field(min_length=5, max_length=5)
+    promptLevel: int = Field(ge=1, le=5)
+    commMode: Literal["구어", "포인팅", "몸짓", "AAC"]
+    note: str = ""
+
+    @model_validator(mode="after")
+    def check_row(self):
+        self.date = validate_clean_text(self.date, 20)
+        if self.date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", self.date):
+            raise ValueError("시행 날짜 형식을 확인하세요.")
+        self.note = validate_clean_text(self.note, 300)
+        return self
+
+
+class TrialRecordInput(BaseModel):
+    year: str = Field(default="2027", pattern=r"^[0-9]{4}$")
+    semester: Literal["1", "2"]
+    classroom: str
+    code: str = Field(pattern=r"^[0-9]{4}$")
+    domain: Literal["의사소통", "자립생활", "신체활동", "여가활동", "생활적응"]
+    period: Literal["3-4월", "5-7월", "8-10월", "11-2월"]
+    criterion_pct: int = Field(default=80, ge=10, le=100)
+    rows: list[TrialRowInput] = Field(max_length=60)
+    adjustment_note: str = ""
+
+    @model_validator(mode="after")
+    def check_text(self):
+        self.classroom = validate_clean_text(self.classroom, 60)
+        self.adjustment_note = validate_clean_text(self.adjustment_note)
+        if not self.classroom:
+            raise ValueError("학급을 선택하세요.")
+        if self.period not in IEP_PERIODS_BY_SEMESTER[self.semester]:
+            raise ValueError("학기에 맞는 기간을 선택하세요.")
+        return self
+
+
+@app.get("/api/v1/monitoring/trials")
+def list_monitoring_trials(classroom: str, year: str = "2027", user=Depends(current_user)):
+    require_class(classroom, user)
+    try:
+        rows = open_main_sheet(client()).worksheet("시행기록").get_all_values()
+    except gspread.WorksheetNotFound:
+        return []
+    return read_trial_records(rows, classroom, year)
+
+
+@app.post("/api/v1/monitoring/trials")
+def upsert_monitoring_trials(item: TrialRecordInput, user=Depends(current_user)):
+    require_class(item.classroom, user, "write")
+    require_enrolled(item.classroom, [item.code])
+    ws = worksheet("시행기록", TRIAL_HEADERS)
+    return save_trial_record(ws, item.model_dump(), account_tag(user["id"]))

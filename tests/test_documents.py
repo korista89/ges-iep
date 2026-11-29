@@ -155,3 +155,46 @@ class DocumentsTest(unittest.TestCase):
         # 잘못된 학기-기간 조합 거부
         wrong_period = {**plan, "periods": {"8-10월": plan["periods"]["3-4월"]}}
         self.assertEqual(self.browser.post("/api/v1/iep/plans", json=wrong_period).status_code, 422)
+
+
+    def test_monitoring_trials_save_and_feed_iep_draft(self):
+        self.login()
+        trial_payload = {
+            "year": "2027",
+            "semester": "1",
+            "classroom": "고1-1",
+            "code": "9003",
+            "domain": "의사소통",
+            "period": "3-4월",
+            "criterion_pct": 80,
+            "rows": [
+                {"date": "2027-03-10", "trials": ["O", "O", "X", "O", "O"], "promptLevel": 3, "commMode": "AAC", "note": ""},
+                {"date": "2027-03-17", "trials": ["O", "O", "O", "O", "O"], "promptLevel": 4, "commMode": "AAC", "note": ""},
+            ],
+            "adjustment_note": "해당 없음",
+        }
+        res = self.browser.post("/api/v1/monitoring/trials", json=trial_payload)
+        self.assertEqual(res.status_code, 200, res.text)
+        listed = self.browser.get("/api/v1/monitoring/trials", params={"classroom": "고1-1", "year": "2027"})
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(len(listed.json()), 1)
+
+        # 시행기록이 저장되면 IEP 기간 평가 AI 초안에 실제 기록 횟수·촉진·의사소통 방식이 반영됨
+        iep_req = {
+            "year": "2027",
+            "semester": "1",
+            "classroom": "고1-1",
+            "code": "9003",
+            "domain": "의사소통",
+            "periods": {
+                "3-4월": {"goal": "AAC 도움 상징을 5회 중 4회 누른다."},
+                "5-7월": {"goal": "독립적으로 누른다.", "evaluation": "5-7월에는 시각적 촉구로 5회 중 4회 누름."},
+            },
+        }
+        draft = self.browser.post("/api/v1/iep/draft", json=iep_req)
+        self.assertEqual(draft.status_code, 200, draft.text)
+        body = draft.json()
+        self.assertEqual(len(body["choices"]["3-4월"]), 1)
+        self.assertIn("10회 중 9회", body["choices"]["3-4월"][0])
+        self.assertIn("AAC", body["choices"]["3-4월"][0])
+        self.assertEqual(len(body["choices"]["semester_eval"]), 2)
