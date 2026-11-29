@@ -56,6 +56,31 @@ from app.services.iep_docs import (
 )
 from app.services.roster import TITLE, read_roster, source_roster, sync_roster
 from app.services.evaluation_store import read_history, save_batch
+from app.services.eval_helper_2026 import (
+    CHECKLIST_DOMAINS,
+    COMPETENCIES_2026,
+    SUBJECTS_2026,
+    check_neis_eval_text,
+    extract_student_clues,
+    generate_iep_eval_draft,
+    suggest_observation_examples,
+    validate_observed_date,
+)
+from app.services.eval_helper_store import (
+    OBS_HEADERS,
+    OBS_SHEET,
+    PROFILE_HEADERS,
+    PROFILE_SHEET,
+    RESULT_HEADERS,
+    RESULT_SHEET,
+    append_helper_observation,
+    delete_helper_observation,
+    read_helper_observations,
+    read_helper_profile,
+    read_helper_results,
+    save_helper_profile,
+    save_helper_result,
+)
 
 
 @asynccontextmanager
@@ -855,3 +880,263 @@ def overview(year: str = "2027", user=Depends(current_user)):
         "meeting_count": len(meetings),
         "by_class": by_class,
     }
+
+
+# ── 2026 11-2월/2학기 IEP 평가 도우미 (2페이지형) ────────────────────────────
+
+
+def _check_helper_scope(classroom: str, user: dict, mode: str = "read"):
+    allowed = permissions(user).get(mode, [])
+    if classroom not in allowed:
+        raise HTTPException(403, f"학급({classroom})에 대한 접근 권한이 없습니다.")
+
+
+def _check_helper_code(code: str) -> str:
+    clean = str(code or "").strip()
+    if not re.fullmatch(r"\d{4}", clean):
+        raise HTTPException(422, "학생코드는 4자리 숫자로 입력하세요.")
+    return clean
+
+
+class HelperProfileSaveReq(BaseModel):
+    year: str = "2026"
+    semester: str = "2학기"
+    classroom: str
+    code: str
+    grade_label: str = ""
+    learning_text: str = ""
+    iep_text: str = ""
+    plan_semester2: str = ""
+    plan_period_11_2: str = ""
+    checklist: dict[str, list[str]] = Field(default_factory=dict)
+    checklist_notes: dict[str, str] = Field(default_factory=dict)
+    selected_subjects: list[str] = Field(default_factory=list)
+    selected_competencies: list[str] = Field(default_factory=list)
+
+
+class HelperExtractReq(BaseModel):
+    learning_text: str = ""
+    iep_text: str = ""
+    plan_semester2: str = ""
+    plan_period_11_2: str = ""
+    checklist: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class HelperObservationSaveReq(BaseModel):
+    year: str = "2026"
+    semester: str = "2학기"
+    classroom: str
+    code: str
+    subject: str = Field(min_length=1, max_length=40)
+    competency: str = Field(min_length=1, max_length=40)
+    period: Literal["8-10월", "11-2월"] = "11-2월"
+    observed_date: str
+    observation: str = Field(min_length=2, max_length=1000)
+    prompt_level: str = ""
+
+
+class HelperObservationDeleteReq(BaseModel):
+    year: str = "2026"
+    semester: str = "2학기"
+    classroom: str
+    code: str
+    obs_id: str
+
+
+class HelperSuggestObsReq(BaseModel):
+    subject: str
+    competency: str
+    period: Literal["8-10월", "11-2월"] = "11-2월"
+    plan_semester2: str = ""
+    plan_period_11_2: str = ""
+    checklist: dict[str, list[str]] = Field(default_factory=dict)
+    checklist_notes: dict[str, str] = Field(default_factory=dict)
+    learning_text: str = ""
+    iep_text: str = ""
+
+
+class HelperGenerateEvalReq(BaseModel):
+    classroom: str = ""
+    code: str = ""
+    subject: str
+    competency: str
+    eval_type: Literal["11-2월", "2학기"]
+    observations: list[dict] = Field(default_factory=list)
+    plan_semester2: str = ""
+    plan_period_11_2: str = ""
+    checklist: dict[str, list[str]] = Field(default_factory=dict)
+    checklist_notes: dict[str, str] = Field(default_factory=dict)
+    learning_text: str = ""
+    iep_text: str = ""
+
+
+class HelperResultSaveReq(BaseModel):
+    year: str = "2026"
+    semester: str = "2학기"
+    classroom: str
+    code: str
+    subject: str
+    competency: str
+    eval_type: Literal["11-2월", "2학기"]
+    used_count: int = 0
+    text: str = Field(max_length=2000)
+
+
+class HelperNeisCheckReq(BaseModel):
+    text: str
+    school_level: str = "고등"
+
+
+@app.get("/api/v1/eval-helper-2026/config")
+def eval_helper_2026_config(user=Depends(current_user)):
+    return {
+        "checklist_domains": CHECKLIST_DOMAINS,
+        "competencies": COMPETENCIES_2026,
+        "subjects": SUBJECTS_2026,
+        "today_kst": today_kst().isoformat(),
+        "default_year": "2026",
+        "default_semester": "2학기",
+        "ai_mode": ai_mode(),
+    }
+
+
+@app.get("/api/v1/eval-helper-2026/profile")
+def eval_helper_2026_get_profile(
+    classroom: str,
+    code: str,
+    year: str = "2026",
+    semester: str = "2학기",
+    user=Depends(current_user),
+):
+    _check_helper_scope(classroom, user, "read")
+    clean_code = _check_helper_code(code)
+    ws = worksheet(PROFILE_SHEET, PROFILE_HEADERS)
+    item = read_helper_profile(ws, year, semester, classroom, clean_code)
+    return {"profile": item}
+
+
+@app.post("/api/v1/eval-helper-2026/profile")
+def eval_helper_2026_save_profile(req: HelperProfileSaveReq, user=Depends(current_user)):
+    _check_helper_scope(req.classroom, user, "write")
+    clean_code = _check_helper_code(req.code)
+    ws = worksheet(PROFILE_SHEET, PROFILE_HEADERS)
+    saved = save_helper_profile(ws, {**req.model_dump(), "code": clean_code}, user["id"])
+    return {"ok": True, "profile": saved}
+
+
+@app.post("/api/v1/eval-helper-2026/extract-clues")
+def eval_helper_2026_extract_clues(req: HelperExtractReq, user=Depends(current_user)):
+    return extract_student_clues(
+        learning_text=req.learning_text,
+        iep_text=req.iep_text,
+        plan_semester2=req.plan_semester2,
+        plan_period_11_2=req.plan_period_11_2,
+        checklist=req.checklist,
+    )
+
+
+@app.get("/api/v1/eval-helper-2026/observations")
+def eval_helper_2026_list_observations(
+    classroom: str,
+    code: str,
+    subject: str = "",
+    competency: str = "",
+    year: str = "2026",
+    semester: str = "2학기",
+    user=Depends(current_user),
+):
+    _check_helper_scope(classroom, user, "read")
+    clean_code = _check_helper_code(code)
+    ws = worksheet(OBS_SHEET, OBS_HEADERS)
+    items = read_helper_observations(ws, year, semester, classroom, clean_code, subject, competency)
+    return {"observations": items}
+
+
+@app.post("/api/v1/eval-helper-2026/observations")
+def eval_helper_2026_add_observation(req: HelperObservationSaveReq, user=Depends(current_user)):
+    _check_helper_scope(req.classroom, user, "write")
+    clean_code = _check_helper_code(req.code)
+    ok, err_msg = validate_observed_date(req.observed_date)
+    if not ok:
+        raise HTTPException(422, err_msg)
+    if PRIVATE_TEXT.search(req.observation):
+        raise HTTPException(422, "관찰 내용에 개인정보(실명·연락처·진단명 등)를 넣지 마세요.")
+    ws = worksheet(OBS_SHEET, OBS_HEADERS)
+    saved = append_helper_observation(ws, {**req.model_dump(), "code": clean_code}, user["id"])
+    return {"ok": True, "observation": saved}
+
+
+@app.post("/api/v1/eval-helper-2026/observations/delete")
+def eval_helper_2026_delete_observation(req: HelperObservationDeleteReq, user=Depends(current_user)):
+    _check_helper_scope(req.classroom, user, "write")
+    clean_code = _check_helper_code(req.code)
+    ws = worksheet(OBS_SHEET, OBS_HEADERS)
+    delete_helper_observation(ws, req.obs_id, req.year, req.semester, req.classroom, clean_code, user["id"])
+    return {"ok": True}
+
+
+@app.post("/api/v1/eval-helper-2026/suggest-observations")
+def eval_helper_2026_suggest_observations(req: HelperSuggestObsReq, user=Depends(current_user)):
+    examples = suggest_observation_examples(
+        subject=req.subject,
+        competency=req.competency,
+        period=req.period,
+        plan_semester2=req.plan_semester2,
+        plan_period_11_2=req.plan_period_11_2,
+        checklist=req.checklist,
+        checklist_notes=req.checklist_notes,
+        learning_text=req.learning_text,
+        iep_text=req.iep_text,
+    )
+    return {"examples": examples}
+
+
+@app.post("/api/v1/eval-helper-2026/generate-eval")
+def eval_helper_2026_generate_eval(req: HelperGenerateEvalReq, user=Depends(current_user)):
+    if req.classroom:
+        _check_helper_scope(req.classroom, user, "read")
+    if req.code:
+        _check_helper_code(req.code)
+    return generate_iep_eval_draft(
+        subject=req.subject,
+        competency=req.competency,
+        eval_type=req.eval_type,
+        observations=req.observations,
+        plan_semester2=req.plan_semester2,
+        plan_period_11_2=req.plan_period_11_2,
+        checklist=req.checklist,
+        checklist_notes=req.checklist_notes,
+        learning_text=req.learning_text,
+        iep_text=req.iep_text,
+    )
+
+
+@app.get("/api/v1/eval-helper-2026/results")
+def eval_helper_2026_list_results(
+    classroom: str,
+    code: str,
+    year: str = "2026",
+    semester: str = "2학기",
+    user=Depends(current_user),
+):
+    _check_helper_scope(classroom, user, "read")
+    clean_code = _check_helper_code(code)
+    ws = worksheet(RESULT_SHEET, RESULT_HEADERS)
+    items = read_helper_results(ws, year, semester, classroom, clean_code)
+    return {"results": items}
+
+
+@app.post("/api/v1/eval-helper-2026/results")
+def eval_helper_2026_save_result(req: HelperResultSaveReq, user=Depends(current_user)):
+    _check_helper_scope(req.classroom, user, "write")
+    clean_code = _check_helper_code(req.code)
+    if PRIVATE_TEXT.search(req.text):
+        raise HTTPException(422, "평가 문장에 개인정보(실명·연락처·진단명 등)를 넣지 마세요.")
+    ws = worksheet(RESULT_SHEET, RESULT_HEADERS)
+    saved = save_helper_result(ws, {**req.model_dump(), "code": clean_code}, user["id"])
+    return {"ok": True, "result": saved}
+
+
+@app.post("/api/v1/eval-helper-2026/check-neis")
+def eval_helper_2026_check_neis(req: HelperNeisCheckReq, user=Depends(current_user)):
+    return check_neis_eval_text(text=req.text, school_level=req.school_level)
