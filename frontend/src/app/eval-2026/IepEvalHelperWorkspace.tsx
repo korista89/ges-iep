@@ -1098,8 +1098,8 @@ export default function IepEvalHelperWorkspace({
               </div>
             </div>
 
-            {/* 2열 그리드: 학생 참고자료 및 기존 IEP 계획 */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12, marginBottom: 12 }}>
+            {/* 2행 2열 그리드: 학생 참고자료 및 기존 IEP 계획 */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, marginBottom: 12 }}>
               <div>
                 <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: 4 }}>
                   학생정보 및 이해자료 붙여넣기 (학습·생활면)
