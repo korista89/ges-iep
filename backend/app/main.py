@@ -1,3 +1,11 @@
+import os
+import sys
+
+# Vercel runs from project root (/var/task/), while app module is under backend/
+_backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _backend_dir not in sys.path:
+    sys.path.insert(0, _backend_dir)
+
 from contextlib import asynccontextmanager
 from datetime import datetime
 from itertools import zip_longest
