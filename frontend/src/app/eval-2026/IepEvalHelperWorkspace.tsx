@@ -1059,8 +1059,8 @@ export default function IepEvalHelperWorkspace({
                   학생정보 및 이해자료 붙여넣기 (학습·생활면)
                   <HelpTip text="2026 학생정보 및 이해자료의 학습면·생활면 내용을 붙여넣으세요. 실명·진단명 등 민감정보는 제외해 주세요." />
                 </label>
-                <textarea
-                  rows={5}
+                <AutoGrowTextarea
+                  minHeight={110}
                   readOnly={!refEditing}
                   value={learningText}
                   onChange={e => setLearningText(e.target.value)}
@@ -1072,8 +1072,7 @@ export default function IepEvalHelperWorkspace({
                     border: '1px solid #cbd5e1',
                     background: refEditing ? '#fff' : '#f8fafc',
                     fontSize: '0.85rem',
-                    overflowY: 'auto',
-                    resize: 'vertical',
+                    lineHeight: 1.5,
                     boxSizing: 'border-box',
                   }}
                 />
@@ -1083,8 +1082,8 @@ export default function IepEvalHelperWorkspace({
                   기존 IEP 평가문장 붙여넣기 (8-10월 평가 등)
                   <HelpTip text="기존에 작성한 IEP 평가 문장(8-10월 평가 등)을 붙여넣으세요." />
                 </label>
-                <textarea
-                  rows={5}
+                <AutoGrowTextarea
+                  minHeight={110}
                   readOnly={!refEditing}
                   value={iepText}
                   onChange={e => setIepText(e.target.value)}
@@ -1096,8 +1095,7 @@ export default function IepEvalHelperWorkspace({
                     border: '1px solid #cbd5e1',
                     background: refEditing ? '#fff' : '#f8fafc',
                     fontSize: '0.85rem',
-                    overflowY: 'auto',
-                    resize: 'vertical',
+                    lineHeight: 1.5,
                     boxSizing: 'border-box',
                   }}
                 />
@@ -1106,8 +1104,8 @@ export default function IepEvalHelperWorkspace({
                 <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: 4, color: '#1d4ed8' }}>
                   2학기 IEP 계획 붙여넣기 (이미 작성한 문서)
                 </label>
-                <textarea
-                  rows={5}
+                <AutoGrowTextarea
+                  minHeight={110}
                   readOnly={!refEditing}
                   value={planSemester2}
                   onChange={e => setPlanSemester2(e.target.value)}
@@ -1119,8 +1117,7 @@ export default function IepEvalHelperWorkspace({
                     border: '1px solid #cbd5e1',
                     background: refEditing ? '#fff' : '#f8fafc',
                     fontSize: '0.85rem',
-                    overflowY: 'auto',
-                    resize: 'vertical',
+                    lineHeight: 1.5,
                     boxSizing: 'border-box',
                   }}
                 />
@@ -1129,8 +1126,8 @@ export default function IepEvalHelperWorkspace({
                 <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: 4, color: '#1d4ed8' }}>
                   11-2월 IEP 계획 붙여넣기 (이미 작성한 문서)
                 </label>
-                <textarea
-                  rows={5}
+                <AutoGrowTextarea
+                  minHeight={110}
                   readOnly={!refEditing}
                   value={planPeriod11_2}
                   onChange={e => setPlanPeriod11_2(e.target.value)}
@@ -1142,8 +1139,7 @@ export default function IepEvalHelperWorkspace({
                     border: '1px solid #cbd5e1',
                     background: refEditing ? '#fff' : '#f8fafc',
                     fontSize: '0.85rem',
-                    overflowY: 'auto',
-                    resize: 'vertical',
+                    lineHeight: 1.5,
                     boxSizing: 'border-box',
                   }}
                 />
@@ -1708,8 +1704,8 @@ export default function IepEvalHelperWorkspace({
               </div>
             </div>
 
-            <textarea
-              rows={3}
+            <AutoGrowTextarea
+              minHeight={76}
               value={obsText}
               onChange={e => setObsText(e.target.value)}
               placeholder="누가기록을 입력하듯 실제 관찰한 활동 상황, 학생 반응, 의사소통 방식, 촉구 수준을 구체적으로 작성하세요."
@@ -1719,6 +1715,7 @@ export default function IepEvalHelperWorkspace({
                 borderRadius: 6,
                 border: '1px solid #cbd5e1',
                 fontSize: '0.85rem',
+                lineHeight: 1.5,
                 background: '#fff',
                 boxSizing: 'border-box',
               }}
@@ -1830,8 +1827,8 @@ export default function IepEvalHelperWorkspace({
                     </button>
                   </div>
 
-                  <textarea
-                    rows={5}
+                  <AutoGrowTextarea
+                    minHeight={120}
                     readOnly={!isEditing}
                     value={val}
                     onChange={e => setEvalDrafts(prev => ({ ...prev, [card.key]: e.target.value }))}
