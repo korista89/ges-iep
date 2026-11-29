@@ -93,38 +93,109 @@ function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text || '').length
 }
 
-function AutoTextarea({
+/** 마우스 오버 시 쉬운 설명을 보여주는 공용 툴팁 컴포넌트 (교과 평가 도우미 동일 규격) */
+function HelpTip({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <span
+      style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', marginLeft: 5, verticalAlign: 'middle' }}
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      onFocus={() => setOpen(true)}
+      onBlur={() => setOpen(false)}
+    >
+      <button
+        type="button"
+        aria-label={text}
+        onClick={e => {
+          e.preventDefault()
+          setOpen(v => !v)
+        }}
+        style={{
+          width: 18,
+          height: 18,
+          borderRadius: '50%',
+          border: '1px solid #94a3b8',
+          background: '#f8fafc',
+          color: '#475569',
+          fontSize: '0.7rem',
+          fontWeight: 800,
+          lineHeight: '16px',
+          textAlign: 'center',
+          padding: 0,
+          cursor: 'help',
+        }}
+      >
+        ?
+      </button>
+      {open && (
+        <span
+          role="tooltip"
+          style={{
+            position: 'absolute',
+            bottom: 'calc(100% + 6px)',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            width: 260,
+            padding: '8px 10px',
+            borderRadius: 8,
+            background: '#0f172a',
+            color: '#f8fafc',
+            fontSize: '0.77rem',
+            fontWeight: 500,
+            lineHeight: 1.45,
+            boxShadow: '0 8px 20px rgba(0,0,0,0.22)',
+            zIndex: 999,
+            pointerEvents: 'none',
+            whiteSpace: 'normal',
+            textAlign: 'left',
+          }}
+        >
+          {text}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** 내용 길이에 따라 높이가 자동으로 아래로 늘어나는 textarea (교과 평가 도우미 동일 규격) */
+function AutoGrowTextarea({
   value,
   onChange,
+  readOnly,
   placeholder,
-  disabled,
-  minRows = 2,
+  minHeight = 108,
+  style,
 }: {
   value: string
-  onChange: (v: string) => void
+  onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void
+  readOnly?: boolean
   placeholder?: string
-  disabled?: boolean
-  minRows?: number
+  minHeight?: number
+  style?: React.CSSProperties
 }) {
-  const rows = Math.max(minRows, (value || '').split('\n').length + 1)
+  const ref = React.useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.max(el.scrollHeight, minHeight)}px`
+  }, [value, minHeight])
+
   return (
     <textarea
+      ref={ref}
+      rows={5}
+      readOnly={readOnly}
       value={value}
-      onChange={e => onChange(e.target.value)}
+      onChange={onChange}
       placeholder={placeholder}
-      disabled={disabled}
-      rows={rows}
       style={{
-        width: '100%',
-        padding: '8px 10px',
-        borderRadius: 8,
-        border: '1px solid #cbd5e1',
-        fontSize: '0.9rem',
-        lineHeight: 1.55,
-        resize: 'vertical',
-        background: disabled ? '#f8fafc' : '#fff',
-        color: '#0f172a',
-        boxSizing: 'border-box',
+        ...style,
+        minHeight,
+        overflow: 'hidden',
+        resize: 'none',
       }}
     />
   )
@@ -139,7 +210,8 @@ export default function IepEvalHelperWorkspace({
   classroom: string
   onClassroomChange: (cls: string) => void
 }) {
-  const [page, setPage] = useState<1 | 2>(1)
+  const [stepPage, setStepPage] = useState<1 | 2>(1)
+  const [guideOpen, setGuideOpen] = useState(false)
   const [domains, setDomains] = useState<ChecklistDomain[]>([])
   const [allSubjects, setAllSubjects] = useState<string[]>([])
   const [allCompetencies, setAllCompetencies] = useState<string[]>([])
@@ -156,15 +228,19 @@ export default function IepEvalHelperWorkspace({
   const [iepText, setIepText] = useState('')
   const [planSemester2, setPlanSemester2] = useState('')
   const [planPeriod11_2, setPlanPeriod11_2] = useState('')
-  const [profileSavedAt, setProfileSavedAt] = useState('')
+  const [refSaved, setRefSaved] = useState(false)
   const [refEditing, setRefEditing] = useState(true)
 
-  // 12개 영역 기능 특성 체크리스트
+  // 12개 영역 기능 특성 체크리스트 (접이식 + 저장/수정 상태)
+  const [checklistOpen, setChecklistOpen] = useState(false)
   const [checklist, setChecklist] = useState<Record<string, string[]>>({})
   const [checklistNotes, setChecklistNotes] = useState<Record<string, string>>({})
+  const [checklistSaved, setChecklistSaved] = useState(false)
+  const [checklistEditing, setChecklistEditing] = useState(true)
   const [styleIdxMap, setStyleIdxMap] = useState<Record<string, number>>({})
   const [extracting, setExtracting] = useState(false)
   const [savingProfile, setSavingProfile] = useState(false)
+  const [importingChecklist, setImportingChecklist] = useState(false)
 
   // 연계 과목 + 평가 역량 선택
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>(['과학'])
@@ -184,6 +260,8 @@ export default function IepEvalHelperWorkspace({
 
   // 평가문장 (key: `${subject}||${competency}||${eval_type}`)
   const [evalDrafts, setEvalDrafts] = useState<Record<string, string>>({})
+  const [evalSavedMap, setEvalSavedMap] = useState<Record<string, boolean>>({})
+  const [evalEditingMap, setEvalEditingMap] = useState<Record<string, boolean>>({})
   const [generatingKey, setGeneratingKey] = useState('')
   const [savingEvalKey, setSavingEvalKey] = useState('')
   const [neisMap, setNeisMap] = useState<Record<string, NeisCheckResult>>({})
@@ -243,10 +321,14 @@ export default function IepEvalHelperWorkspace({
       setPlanPeriod11_2('')
       setChecklist({})
       setChecklistNotes({})
-      setProfileSavedAt('')
+      setRefSaved(false)
       setRefEditing(true)
+      setChecklistSaved(false)
+      setChecklistEditing(true)
       setObservations([])
       setEvalDrafts({})
+      setEvalSavedMap({})
+      setEvalEditingMap({})
       setNeisMap({})
       try {
         const [profRes, obsRes, evalRes] = await Promise.all([
@@ -267,27 +349,44 @@ export default function IepEvalHelperWorkspace({
           setIepText(String(p.iep_text || ''))
           setPlanSemester2(String(p.plan_semester2 || ''))
           setPlanPeriod11_2(String(p.plan_period_11_2 || ''))
-          setChecklist((p.checklist as Record<string, string[]>) || {})
-          setChecklistNotes((p.checklist_notes as Record<string, string>) || {})
-          const subs = Array.isArray(p.selected_subjects) && p.selected_subjects.length > 0
-            ? (p.selected_subjects as string[])
-            : ['과학']
-          const comps = Array.isArray(p.selected_competencies) && p.selected_competencies.length > 0
-            ? (p.selected_competencies as string[])
-            : ['지식정보처리역량']
+          const loadedChecklist = (p.checklist as Record<string, string[]>) || {}
+          const loadedNotes = (p.checklist_notes as Record<string, string>) || {}
+          setChecklist(loadedChecklist)
+          setChecklistNotes(loadedNotes)
+          const hasRef = Boolean(p.learning_text || p.iep_text || p.plan_semester2 || p.plan_period_11_2)
+          const hasChk = Object.values(loadedChecklist).some(v => Array.isArray(v) && v.length > 0)
+          setRefSaved(hasRef)
+          setRefEditing(!hasRef)
+          setChecklistSaved(hasChk)
+          setChecklistEditing(!hasChk)
+          if (hasChk) setChecklistOpen(true)
+
+          const subs =
+            Array.isArray(p.selected_subjects) && p.selected_subjects.length > 0
+              ? (p.selected_subjects as string[])
+              : ['과학']
+          const comps =
+            Array.isArray(p.selected_competencies) && p.selected_competencies.length > 0
+              ? (p.selected_competencies as string[])
+              : ['지식정보처리역량']
           setSelectedSubjects(subs)
           setSelectedCompetencies(comps)
           setActiveSubject(subs[0])
           setActiveCompetency(comps[0])
-          setProfileSavedAt(String(p.updated_at || ''))
-          setRefEditing(false)
         }
         setObservations(obsRes.observations || [])
         const draftMap: Record<string, string> = {}
+        const savedMap: Record<string, boolean> = {}
+        const editingMap: Record<string, boolean> = {}
         for (const r of evalRes.results || []) {
-          draftMap[`${r.subject}||${r.competency}||${r.eval_type}`] = r.text
+          const k = `${r.subject}||${r.competency}||${r.eval_type}`
+          draftMap[k] = r.text
+          savedMap[k] = Boolean(r.text)
+          editingMap[k] = !r.text
         }
         setEvalDrafts(draftMap)
+        setEvalSavedMap(savedMap)
+        setEvalEditingMap(editingMap)
       } catch {
         showToast('학생 저장 자료를 불러오는 중 오류가 발생했습니다.')
       }
@@ -306,7 +405,8 @@ export default function IepEvalHelperWorkspace({
     [domains, checklist]
   )
 
-  const handleToggleOption = (domKey: string, domLabel: string, opt: string) => {
+  const handleToggleOption = (domKey: string, domLabel: string, opt: string, domIdx: number) => {
+    if (!checklistEditing) return
     setChecklist(prev => {
       const cur = prev[domKey] || []
       const exists = cur.includes(opt)
@@ -326,7 +426,8 @@ export default function IepEvalHelperWorkspace({
         const updated = { ...prevNotes }
         for (const k of affected) {
           const domObj = domains.find(d => d.key === k)
-          updated[k] = buildChecklistDomainNote(k, domObj?.label || k, nextMap[k] || [], styleIdxMap[k] || 0)
+          const idx = styleIdxMap[k] ?? (domIdx % 3)
+          updated[k] = buildChecklistDomainNote(k, domObj?.label || k, nextMap[k] || [], idx)
         }
         return updated
       })
@@ -334,8 +435,8 @@ export default function IepEvalHelperWorkspace({
     })
   }
 
-  const handleCycleStyle = (domKey: string, domLabel: string) => {
-    const nextIdx = ((styleIdxMap[domKey] || 0) + 1) % 3
+  const handleCycleStyle = (domKey: string, domLabel: string, domIdx: number) => {
+    const nextIdx = ((styleIdxMap[domKey] ?? (domIdx % 3)) + 1) % 3
     setStyleIdxMap(prev => ({ ...prev, [domKey]: nextIdx }))
     setChecklistNotes(prev => ({
       ...prev,
@@ -344,17 +445,53 @@ export default function IepEvalHelperWorkspace({
   }
 
   const handleFillUncheckedUnknown = () => {
+    if (!checklistEditing) return
     const nextChecklist = { ...checklist }
     const nextNotes = { ...checklistNotes }
-    for (const d of domains) {
+    domains.forEach((d, idx) => {
       if (!nextChecklist[d.key] || nextChecklist[d.key].length === 0) {
         nextChecklist[d.key] = ['미확인']
-        nextNotes[d.key] = buildChecklistDomainNote(d.key, d.label, ['미확인'], 0)
+        nextNotes[d.key] = buildChecklistDomainNote(d.key, d.label, ['미확인'], idx % 3)
       }
-    }
+    })
     setChecklist(nextChecklist)
     setChecklistNotes(nextNotes)
-    showToast("미선택 영역을 '미확인'으로 채웠습니다.")
+    showToast("미선택 영역을 '미확인'으로 일괄 정리했습니다.")
+  }
+
+  const handleImportFromCurriculum = async () => {
+    if (!classroom || !/^\d{4}$/.test(studentCode)) {
+      showToast('먼저 학급과 4자리 학생코드를 선택해 주세요.')
+      return
+    }
+    setImportingChecklist(true)
+    try {
+      const res = await apiRequest<{
+        found: boolean
+        configured?: boolean
+        checklist?: Record<string, string[]>
+        checklist_notes?: Record<string, string>
+        message?: string
+      }>(
+        `eval-helper-2026/import-curriculum-checklist?year=2026&classroom=${encodeURIComponent(classroom)}&code=${encodeURIComponent(studentCode)}`
+      )
+      if (!res.found) {
+        showToast(res.message || '교과 평가 도우미에 작성된 기능 특성 체크리스트가 없습니다.')
+        return
+      }
+      const importedChecklist = res.checklist || {}
+      const importedNotes = res.checklist_notes || {}
+      setChecklist(importedChecklist)
+      setChecklistNotes(importedNotes)
+      setChecklistOpen(true)
+      setChecklistEditing(true)
+      const count = domains.filter(d => (importedChecklist[d.key] || []).length > 0).length
+      showToast(`교과 평가 도우미에서 기능 특성 체크리스트(${count}개 영역)를 가져왔습니다. 확인 후 저장해 주세요.`)
+    } catch (e: unknown) {
+      showToast(e instanceof Error ? e.message : '교과 평가 도우미에서 가져오는 중 오류가 발생했습니다.')
+    } finally {
+      setImportingChecklist(false)
+    }
   }
 
   const handleExtractClues = async () => {
@@ -381,13 +518,15 @@ export default function IepEvalHelperWorkspace({
         }
       }
       const nextNotes = { ...checklistNotes }
-      for (const d of domains) {
+      domains.forEach((d, idx) => {
         if ((nextChecklist[d.key] || []).length > 0) {
-          nextNotes[d.key] = buildChecklistDomainNote(d.key, d.label, nextChecklist[d.key], styleIdxMap[d.key] || 0)
+          nextNotes[d.key] = buildChecklistDomainNote(d.key, d.label, nextChecklist[d.key], styleIdxMap[d.key] ?? (idx % 3))
         }
-      }
+      })
       setChecklist(nextChecklist)
       setChecklistNotes(nextNotes)
+      setChecklistOpen(true)
+      setChecklistEditing(true)
       showToast('기존 자료에서 수행단서를 추출하여 기능 특성 체크리스트에 반영했습니다.')
     } catch {
       showToast('수행단서 추출 중 오류가 발생했습니다.')
@@ -396,14 +535,14 @@ export default function IepEvalHelperWorkspace({
     }
   }
 
-  const handleSaveProfile = async () => {
+  const handleSaveProfile = async (target: 'ref' | 'checklist' = 'ref') => {
     if (!classroom || !/^\d{4}$/.test(studentCode)) {
       showToast('먼저 학급과 4자리 학생코드를 선택해 주세요.')
       return
     }
     setSavingProfile(true)
     try {
-      const res = await apiRequest<{ ok: boolean; profile: { updated_at?: string } }>('eval-helper-2026/profile', {
+      await apiRequest<{ ok: boolean; profile: { updated_at?: string } }>('eval-helper-2026/profile', {
         year: '2026',
         semester: '2학기',
         classroom,
@@ -418,9 +557,15 @@ export default function IepEvalHelperWorkspace({
         selected_subjects: selectedSubjects,
         selected_competencies: selectedCompetencies,
       })
-      setProfileSavedAt(res.profile?.updated_at || new Date().toISOString())
-      setRefEditing(false)
-      showToast(`학생 ${studentCode}의 참고자료·IEP 계획·기능 특성을 저장했습니다.`)
+      if (target === 'ref') {
+        setRefSaved(true)
+        setRefEditing(false)
+        showToast(`학생 ${studentCode}의 참고자료·IEP 계획을 저장했습니다.`)
+      } else {
+        setChecklistSaved(true)
+        setChecklistEditing(false)
+        showToast(`학생 ${studentCode}의 기능 특성 체크리스트를 저장했습니다.`)
+      }
     } catch (e: unknown) {
       showToast(e instanceof Error ? e.message : '저장에 실패했습니다.')
     } finally {
@@ -443,7 +588,7 @@ export default function IepEvalHelperWorkspace({
     }
     if (!selectedSubjects.includes(activeSubject)) setActiveSubject(selectedSubjects[0])
     if (!selectedCompetencies.includes(activeCompetency)) setActiveCompetency(selectedCompetencies[0])
-    setPage(2)
+    setStepPage(2)
   }
 
   // 현재 [과목][역량] 관찰 근거 필터링
@@ -550,6 +695,7 @@ export default function IepEvalHelperWorkspace({
       })
       if (res.draft) {
         setEvalDrafts(prev => ({ ...prev, [key]: res.draft }))
+        setEvalEditingMap(prev => ({ ...prev, [key]: true }))
       }
       if (res.message) showToast(res.message)
     } catch (e: unknown) {
@@ -576,6 +722,8 @@ export default function IepEvalHelperWorkspace({
         used_count: usedCount,
         text,
       })
+      setEvalSavedMap(prev => ({ ...prev, [key]: true }))
+      setEvalEditingMap(prev => ({ ...prev, [key]: false }))
       showToast(`[${activeSubject}][${shortComp(activeCompetency)}] ${evalType} 평가를 저장했습니다.`)
     } catch (e: unknown) {
       showToast(e instanceof Error ? e.message : '평가 저장에 실패했습니다.')
@@ -594,7 +742,7 @@ export default function IepEvalHelperWorkspace({
       })
       setNeisMap(prev => ({ ...prev, [key]: res }))
     } catch {
-      showToast('NEIS 검사 중 오류가 발생했습니다.')
+      showToast('기재요령 검사 중 오류가 발생했습니다.')
     }
   }
 
@@ -611,550 +759,1027 @@ export default function IepEvalHelperWorkspace({
   const keySem2 = `${activeSubject}||${activeCompetency}||2학기`
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {toast && (
         <div
+          role="status"
           style={{
             position: 'fixed',
             bottom: 20,
             right: 20,
-            zIndex: 999,
+            zIndex: 9999,
             background: '#0f172a',
             color: '#fff',
             padding: '10px 16px',
-            borderRadius: 10,
-            fontSize: '0.88rem',
+            borderRadius: 8,
+            fontSize: '0.86rem',
             fontWeight: 600,
-            boxShadow: '0 8px 24px rgba(15,23,42,0.25)',
           }}
         >
           {toast}
         </div>
       )}
 
-      {/* 상단 2페이지 스텝 네비게이션 */}
-      <div className="card" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      {/* 상단 2페이지 스텝 네비게이션 + 사용방법 안내 버튼 (교과 평가 도우미 동일 규격) */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 10,
+          padding: '10px 14px',
+          background: '#fff',
+          border: '1px solid #e2e8f0',
+          borderRadius: 12,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
-            onClick={() => setPage(1)}
-            className={page === 1 ? 'btn btn-primary' : 'btn btn-secondary'}
+            onClick={() => setStepPage(1)}
+            style={{
+              padding: '8px 14px',
+              borderRadius: 8,
+              border: stepPage === 1 ? '2px solid #2563eb' : '1px solid #cbd5e1',
+              background: stepPage === 1 ? '#2563eb' : '#f8fafc',
+              color: stepPage === 1 ? '#fff' : '#334155',
+              fontWeight: 700,
+              fontSize: '0.88rem',
+              cursor: 'pointer',
+            }}
           >
-            1페이지 · 학생·참고자료·특성·과목/역량
+            1페이지 · 학생·참고자료·과목/역량 준비
           </button>
+          <span style={{ color: '#94a3b8', fontWeight: 700 }}>→</span>
           <button
             type="button"
             onClick={handleGoPage2}
-            className={page === 2 ? 'btn btn-primary' : 'btn btn-secondary'}
+            style={{
+              padding: '8px 14px',
+              borderRadius: 8,
+              border: stepPage === 2 ? '2px solid #2563eb' : '1px solid #cbd5e1',
+              background: stepPage === 2 ? '#2563eb' : '#f8fafc',
+              color: stepPage === 2 ? '#fff' : '#334155',
+              fontWeight: 700,
+              fontSize: '0.88rem',
+              cursor: 'pointer',
+            }}
           >
             2페이지 · 관찰 근거 · AI IEP 평가 ({observations.length}건)
           </button>
         </div>
-        <div style={{ fontSize: '0.84rem', color: '#475569' }}>
-          {classroom} · 학생 {studentCode || '미선택'} · 2026학년도 2학기
-        </div>
+
+        <button
+          type="button"
+          onClick={() => setGuideOpen(v => !v)}
+          style={{
+            padding: '7px 12px',
+            borderRadius: 8,
+            border: '1px solid #cbd5e1',
+            background: guideOpen ? '#eff6ff' : '#fff',
+            color: '#1e40af',
+            fontWeight: 700,
+            fontSize: '0.82rem',
+            cursor: 'pointer',
+          }}
+        >
+          📖 사용방법 안내 {guideOpen ? '▲' : '▼'}
+        </button>
       </div>
 
+      {/* 사용방법 안내 (접이식) */}
+      {guideOpen && (
+        <div
+          style={{
+            padding: '14px 16px',
+            background: '#f8fafc',
+            border: '1px solid #bfdbfe',
+            borderRadius: 10,
+            fontSize: '0.84rem',
+            color: '#1e293b',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+            gap: 10,
+          }}
+        >
+          <div>
+            <strong>① 학생·학년 선택 (1페이지)</strong>
+            <div style={{ color: '#475569', marginTop: 2 }}>담당 학급과 4자리 학생코드를 고르면 기존 저장 자료가 자동으로 불러와집니다.</div>
+          </div>
+          <div>
+            <strong>② 참고자료·체크리스트 (1페이지)</strong>
+            <div style={{ color: '#475569', marginTop: 2 }}>이해자료·기존 IEP 계획을 붙여넣거나 교과 평가 도우미의 체크리스트를 가져올 수 있습니다.</div>
+          </div>
+          <div>
+            <strong>③ 관찰 근거 작성 (2페이지)</strong>
+            <div style={{ color: '#475569', marginTop: 2 }}>과목·역량별로 11-2월 및 8-10월 관찰 근거를 기록하고 저장합니다.</div>
+          </div>
+          <div>
+            <strong>④ AI 초안 · 나이스 복사 (2페이지)</strong>
+            <div style={{ color: '#475569', marginTop: 2 }}>11-2월 평가와 2학기 평가 AI 초안을 생성·검사한 뒤 나이스에 복사 붙여넣기 합니다.</div>
+          </div>
+        </div>
+      )}
+
       {/* ===================== 1페이지 ===================== */}
-      {page === 1 && (
-        <div style={{ display: 'grid', gap: 16 }}>
-          {/* 1단계. 학년 · 학생 선택 */}
-          <div className="card">
-            <h2 style={{ fontSize: '1.05rem', fontWeight: 800, marginBottom: 12 }}>1단계. 학년 · 학생 선택</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+      {stepPage === 1 && (
+        <>
+          {/* 1단계: 학년 · 학기 · 학급 · 학생 */}
+          <section className="card" style={{ padding: 16 }}>
+            <h2 style={{ fontSize: '0.96rem', fontWeight: 800, marginBottom: 12 }}>
+              1단계. 학년 · 학생 선택
+              <HelpTip text="학급과 4자리 학생코드를 선택하면 해당 학생의 저장된 참고자료, 기능 특성 체크리스트, 관찰 근거가 불러와집니다." />
+            </h2>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: 4 }}>학년 *</label>
-                <select className="form-select" value={gradeLabel} onChange={e => setGradeLabel(e.target.value)} style={{ width: '100%' }}>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: 4 }}>
+                  학년 <span style={{ color: '#dc2626' }}>*</span>
+                </label>
+                <select
+                  value={gradeLabel}
+                  onChange={e => setGradeLabel(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: '#fff',
+                    fontWeight: 600,
+                  }}
+                >
                   {GRADE_OPTIONS.map(g => (
-                    <option key={g} value={g}>{g}</option>
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: 4 }}>학기</label>
-                <input className="form-input" value="2026학년도 2학기" readOnly style={{ width: '100%', background: '#f8fafc' }} />
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: 4 }}>학기</label>
+                <input
+                  value="2026학년도 2학기"
+                  readOnly
+                  style={{
+                    width: '100%',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: '#f1f5f9',
+                    fontWeight: 600,
+                    boxSizing: 'border-box',
+                  }}
+                />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: 4 }}>학급</label>
-                <select className="form-select" value={classroom} onChange={e => onClassroomChange(e.target.value)} style={{ width: '100%' }}>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: 4 }}>
+                  학급
+                  <HelpTip text="로그인한 교사의 담당 학급을 선택합니다." />
+                </label>
+                <select
+                  value={classroom}
+                  onChange={e => onClassroomChange(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: '#fff',
+                    fontWeight: 600,
+                  }}
+                >
                   {classes.map(c => (
-                    <option key={c} value={c}>{c}</option>
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: 4 }}>학생코드 (4자리)</label>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: 4 }}>
+                  학생코드
+                  <HelpTip text="개인정보 보호를 위해 실명 대신 4자리 학생코드만 사용합니다." />
+                </label>
                 {students.length > 0 ? (
-                  <select className="form-select" value={studentCode} onChange={e => setStudentCode(e.target.value)} style={{ width: '100%' }}>
+                  <select
+                    value={studentCode}
+                    onChange={e => setStudentCode(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: '1px solid #cbd5e1',
+                      fontWeight: 700,
+                    }}
+                  >
                     {students.map(s => (
-                      <option key={s} value={s}>학생 {s}</option>
+                      <option key={s} value={s}>
+                        학생 {s}
+                      </option>
                     ))}
                   </select>
                 ) : (
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <input
-                      className="form-input"
-                      placeholder="예: 4211"
-                      maxLength={4}
-                      value={customCode}
-                      onChange={e => {
-                        const v = e.target.value.replace(/\D/g, '').slice(0, 4)
-                        setCustomCode(v)
-                        if (v.length === 4) setStudentCode(v)
-                      }}
-                      style={{ width: '100%' }}
-                    />
-                  </div>
+                  <input
+                    type="text"
+                    placeholder="4자리 코드"
+                    maxLength={4}
+                    value={customCode}
+                    onChange={e => {
+                      const v = e.target.value.replace(/\D/g, '').slice(0, 4)
+                      setCustomCode(v)
+                      if (v.length === 4) setStudentCode(v)
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: '1px solid #cbd5e1',
+                      boxSizing: 'border-box',
+                    }}
+                  />
                 )}
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* 2단계. 학생 참고자료 및 기존 IEP 계획 붙여넣기 */}
-          <div className="card">
+          {/* 2단계: 학생 참고자료 및 기존 IEP 계획 + 기능 특성 체크리스트 */}
+          <section className="card" style={{ padding: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <h2 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0 }}>2단계. 학생 참고자료 및 기존 IEP 계획 (복사·붙여넣기)</h2>
-                {profileSavedAt && <span className="badge badge-success">✓ 저장됨</span>}
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                {!refEditing && (
-                  <button type="button" className="btn btn-secondary" onClick={() => setRefEditing(true)}>
+              <h2 style={{ fontSize: '0.96rem', fontWeight: 800, margin: 0 }}>
+                2단계. 학생 참고자료 및 기존 IEP 계획 (기존 자료 활용)
+                <HelpTip text="기존 학생 이해자료와 IEP 평가·계획 문장을 붙여넣어 활용하거나, 아래 버튼으로 바로 기능 특성 체크리스트를 작성할 수 있습니다." />
+              </h2>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {refSaved && !refEditing && (
+                  <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#059669' }}>✓ 저장됨</span>
+                )}
+                {refEditing ? (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveProfile('ref')}
+                    disabled={savingProfile}
+                    style={{
+                      padding: '6px 14px',
+                      borderRadius: 8,
+                      border: 'none',
+                      background: '#2563eb',
+                      color: '#fff',
+                      fontSize: '0.8rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {savingProfile ? '저장 중...' : '저장'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setRefEditing(true)}
+                    style={{
+                      padding: '6px 14px',
+                      borderRadius: 8,
+                      border: '1px solid #2563eb',
+                      background: '#fff',
+                      color: '#2563eb',
+                      fontSize: '0.8rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
                     수정
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => document.getElementById('checklist-section')?.scrollIntoView({ behavior: 'smooth' })}
-                >
-                  기존자료 없이 바로 기능 특성 체크리스트 작성
-                </button>
-                <button type="button" className="btn btn-primary" onClick={handleExtractClues} disabled={extracting}>
-                  {extracting ? '추출 중...' : '기존 자료로 수행단서 추출'}
-                </button>
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14 }}>
+            {/* 2열 그리드: 학생 참고자료 및 기존 IEP 계획 */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12, marginBottom: 12 }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, marginBottom: 6 }}>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: 4 }}>
                   학생정보 및 이해자료 붙여넣기 (학습·생활면)
+                  <HelpTip text="2026 학생정보 및 이해자료의 학습면·생활면 내용을 붙여넣으세요. 실명·진단명 등 민감정보는 제외해 주세요." />
                 </label>
-                <AutoTextarea
+                <textarea
+                  rows={5}
+                  readOnly={!refEditing}
                   value={learningText}
-                  onChange={setLearningText}
-                  disabled={!refEditing}
-                  minRows={4}
-                  placeholder="2026 학생정보 및 이해자료(학습·생활면) 내용을 붙여넣으세요. (실명·진단명 제외)"
+                  onChange={e => setLearningText(e.target.value)}
+                  placeholder="2026 학생정보 및 이해자료(학습·생활면) 내용을 붙여넣으세요."
+                  style={{
+                    width: '100%',
+                    padding: 8,
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: refEditing ? '#fff' : '#f8fafc',
+                    fontSize: '0.85rem',
+                    overflowY: 'auto',
+                    resize: 'vertical',
+                    boxSizing: 'border-box',
+                  }}
                 />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, marginBottom: 6 }}>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: 4 }}>
                   기존 IEP 평가문장 붙여넣기 (8-10월 평가 등)
+                  <HelpTip text="기존에 작성한 IEP 평가 문장(8-10월 평가 등)을 붙여넣으세요." />
                 </label>
-                <AutoTextarea
+                <textarea
+                  rows={5}
+                  readOnly={!refEditing}
                   value={iepText}
-                  onChange={setIepText}
-                  disabled={!refEditing}
-                  minRows={4}
+                  onChange={e => setIepText(e.target.value)}
                   placeholder="기존에 작성한 IEP 평가 문장(8-10월 평가 등)을 붙여넣으세요."
+                  style={{
+                    width: '100%',
+                    padding: 8,
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: refEditing ? '#fff' : '#f8fafc',
+                    fontSize: '0.85rem',
+                    overflowY: 'auto',
+                    resize: 'vertical',
+                    boxSizing: 'border-box',
+                  }}
                 />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, marginBottom: 6, color: '#1d4ed8' }}>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: 4, color: '#1d4ed8' }}>
                   2학기 IEP 계획 붙여넣기 (이미 작성한 문서)
                 </label>
-                <AutoTextarea
+                <textarea
+                  rows={5}
+                  readOnly={!refEditing}
                   value={planSemester2}
-                  onChange={setPlanSemester2}
-                  disabled={!refEditing}
-                  minRows={4}
+                  onChange={e => setPlanSemester2(e.target.value)}
                   placeholder="이미 작성한 2학기 IEP 계획(학기 현행수준, 2학기 목표 등)을 복사해 붙여넣으세요."
+                  style={{
+                    width: '100%',
+                    padding: 8,
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: refEditing ? '#fff' : '#f8fafc',
+                    fontSize: '0.85rem',
+                    overflowY: 'auto',
+                    resize: 'vertical',
+                    boxSizing: 'border-box',
+                  }}
                 />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, marginBottom: 6, color: '#1d4ed8' }}>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: 4, color: '#1d4ed8' }}>
                   11-2월 IEP 계획 붙여넣기 (이미 작성한 문서)
                 </label>
-                <AutoTextarea
+                <textarea
+                  rows={5}
+                  readOnly={!refEditing}
                   value={planPeriod11_2}
-                  onChange={setPlanPeriod11_2}
-                  disabled={!refEditing}
-                  minRows={4}
+                  onChange={e => setPlanPeriod11_2(e.target.value)}
                   placeholder="이미 작성한 11-2월 IEP 계획(목표, 내용, 방법, 평가 계획 등)을 복사해 붙여넣으세요."
+                  style={{
+                    width: '100%',
+                    padding: 8,
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: refEditing ? '#fff' : '#f8fafc',
+                    fontSize: '0.85rem',
+                    overflowY: 'auto',
+                    resize: 'vertical',
+                    boxSizing: 'border-box',
+                  }}
                 />
               </div>
             </div>
-          </div>
 
-          {/* 12개 영역 기능 특성 체크리스트 */}
-          <div id="checklist-section" className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <h2 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0 }}>
-                  기능 특성 체크리스트 ({filledDomainCount}/{domains.length}개 영역 작성됨)
-                </h2>
-                <span style={{ fontSize: '0.8rem', color: '#2563eb', fontWeight: 700 }}>● 푸른색: 연관 추천</span>
-                <span style={{ fontSize: '0.8rem', color: '#dc2626', fontWeight: 700 }}>● 붉은색: 동시 해당 불가</span>
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="btn btn-secondary" onClick={handleFillUncheckedUnknown}>
-                  미선택 영역 &apos;미확인&apos; 일괄 채우기
-                </button>
-                <button type="button" className="btn btn-primary" onClick={handleSaveProfile} disabled={savingProfile}>
-                  {savingProfile ? '저장 중...' : '저장'}
-                </button>
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gap: 14 }}>
-              {domains.map(dom => {
-                const picked = checklist[dom.key] || []
-                return (
-                  <div
-                    key={dom.key}
-                    style={{
-                      padding: 12,
-                      borderRadius: 10,
-                      border: picked.length > 0 ? '1.5px solid #93c5fd' : '1px solid #e2e8f0',
-                      background: '#f8fafc',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                      <strong style={{ fontSize: '0.94rem', color: '#0f172a' }}>
-                        {dom.label} {picked.length > 0 ? '✓' : ''}
-                      </strong>
-                      {picked.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleCycleStyle(dom.key, dom.label)}
-                          style={{
-                            fontSize: '0.78rem',
-                            padding: '3px 8px',
-                            borderRadius: 6,
-                            border: '1px solid #cbd5e1',
-                            background: '#fff',
-                            cursor: 'pointer',
-                            fontWeight: 600,
-                          }}
-                        >
-                          다른 표현 ↻
-                        </button>
-                      )}
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-                      {dom.options.map(opt => {
-                        const isSelected = picked.includes(opt)
-                        const conflict = !isSelected ? getConflictingSelection(dom.key, opt, checklist) : null
-                        const recommended = !isSelected && !conflict ? getRecommendedBySelection(dom.key, opt, checklist) : null
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() => handleToggleOption(dom.key, dom.label, opt)}
-                            title={
-                              conflict
-                                ? `동시 해당 불가: '${conflict}'과(와) 충돌 (클릭 시 기존 충돌 항목 해제)`
-                                : recommended
-                                  ? `연관 추천: '${recommended}' 선택과 연관`
-                                  : ''
-                            }
-                            style={{
-                              padding: '5px 10px',
-                              borderRadius: 999,
-                              fontSize: '0.82rem',
-                              cursor: 'pointer',
-                              fontWeight: isSelected ? 700 : 500,
-                              border: isSelected
-                                ? '1.5px solid #1d4ed8'
-                                : conflict
-                                  ? '1px dashed #ef4444'
-                                  : recommended
-                                    ? '1.5px solid #3b82f6'
-                                    : '1px solid #cbd5e1',
-                              background: isSelected
-                                ? '#1d4ed8'
-                                : conflict
-                                  ? '#fef2f2'
-                                  : recommended
-                                    ? '#eff6ff'
-                                    : '#fff',
-                              color: isSelected
-                                ? '#fff'
-                                : conflict
-                                  ? '#b91c1c'
-                                  : recommended
-                                    ? '#1d4ed8'
-                                    : '#334155',
-                              opacity: conflict ? 0.72 : 1,
-                            }}
-                          >
-                            {opt}
-                          </button>
-                        )
-                      })}
-                    </div>
-                    <AutoTextarea
-                      value={checklistNotes[dom.key] || ''}
-                      onChange={v => setChecklistNotes(prev => ({ ...prev, [dom.key]: v }))}
-                      minRows={2}
-                      placeholder="위 항목을 선택하면 기능 특성 문장이 자동으로 채워지며, 직접 수정할 수 있습니다."
-                    />
-                  </div>
-                )
-              })}
-            </div>
-
-            <div style={{ marginTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <span style={{ fontSize: '0.84rem', color: '#475569' }}>
-                작성 중인 내용을 저장해 두면 나중에 다시 들어와 이어서 작성할 수 있습니다.
-              </span>
-              <button type="button" className="btn btn-primary" onClick={handleSaveProfile} disabled={savingProfile}>
-                {savingProfile ? '저장 중...' : '저장'}
+            {/* 아래쪽 액션 버튼 2개 (교과 평가 도우미 동일 규격) */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setChecklistOpen(v => !v)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 8,
+                  border: '1px solid #2563eb',
+                  background: checklistOpen ? '#eff6ff' : '#fff',
+                  color: '#1d4ed8',
+                  fontSize: '0.84rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                기존자료 없이 바로 기능 특성 체크리스트 작성
+                <HelpTip text="이해자료나 IEP 문장이 없어도 아래 12개 영역 체크리스트에서 버튼을 눌러 학생의 기능 특성을 바로 작성할 수 있습니다." />
+              </button>
+              <button
+                type="button"
+                onClick={handleExtractClues}
+                disabled={extracting}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 8,
+                  border: '1px solid #0284c7',
+                  background: '#0284c7',
+                  color: '#fff',
+                  fontSize: '0.84rem',
+                  fontWeight: 700,
+                  cursor: extracting ? 'not-allowed' : 'pointer',
+                }}
+              >
+                {extracting ? '추출 중...' : '기존 자료로 수행단서 추출'}
+                <HelpTip text="붙여넣은 이해자료와 IEP 계획을 분석해 체크리스트 추천 항목을 뽑아줍니다." />
               </button>
             </div>
-          </div>
 
-          {/* 연계 과목 선택 + 평가 역량 선택 + 다음 페이지 이동 */}
-          <div className="card">
-            <div style={{ display: 'grid', gap: 16 }}>
+            {/* 버튼 클릭 시 아래쪽에 표시되는 기능 특성 체크리스트 + 영역별 문장 입력칸 */}
+            {checklistOpen && (
+              <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ fontSize: '0.88rem', fontWeight: 800 }}>
+                      기능 특성 체크리스트 ({filledDomainCount}/{domains.length}개 영역 작성됨)
+                      <HelpTip text="12개 영역에서 학생에게 해당하는 항목을 고르면 아래 입력칸에 특성 문장이 자동 생성됩니다. 선택한 항목과 연관된 특성은 푸른색으로 추천되고, 동시에 해당할 수 없는 특성은 붉은색으로 표시됩니다." />
+                    </div>
+                    <span style={{ fontSize: '0.73rem', color: '#1d4ed8', background: '#eff6ff', border: '1px dashed #2563eb', padding: '1px 7px', borderRadius: 999, fontWeight: 600 }}>
+                      푸른색: 연관 추천
+                    </span>
+                    <span style={{ fontSize: '0.73rem', color: '#b91c1c', background: '#fef2f2', border: '1px solid #fca5a5', padding: '1px 7px', borderRadius: 999, fontWeight: 600 }}>
+                      붉은색: 동시 해당 불가
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      disabled={importingChecklist}
+                      onClick={handleImportFromCurriculum}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        border: '1px solid #2563eb',
+                        background: '#eff6ff',
+                        color: '#1d4ed8',
+                        fontSize: '0.75rem',
+                        fontWeight: 700,
+                        cursor: importingChecklist ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      {importingChecklist ? '불러오는 중...' : '📥 교과 평가 도우미에서 가져오기'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!checklistEditing}
+                      onClick={handleFillUncheckedUnknown}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        border: '1px solid #cbd5e1',
+                        background: '#fff',
+                        color: checklistEditing ? '#475569' : '#94a3b8',
+                        fontSize: '0.75rem',
+                        fontWeight: 700,
+                        cursor: checklistEditing ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      미선택 영역 &apos;미확인&apos; 일괄 채우기
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 10 }}>
+                  {domains.map((dom, domIdx) => {
+                    const picked = checklist[dom.key] || []
+                    return (
+                      <div
+                        key={dom.key}
+                        style={{
+                          padding: 10,
+                          border: picked.length > 0 ? '1px solid #93c5fd' : '1px solid #e2e8f0',
+                          borderRadius: 8,
+                          background: '#f8fafc',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                          <div style={{ fontSize: '0.82rem', fontWeight: 700 }}>
+                            {dom.label}
+                            {picked.length > 0 && <span style={{ marginLeft: 6, color: '#059669', fontWeight: 800 }}>✓</span>}
+                          </div>
+                          {picked.length > 0 && checklistEditing && (
+                            <button
+                              type="button"
+                              onClick={() => handleCycleStyle(dom.key, dom.label, domIdx)}
+                              title="같은 선택 항목을 다른 문장 스타일로 바꿔 봅니다"
+                              style={{
+                                padding: '2px 7px',
+                                borderRadius: 6,
+                                border: '1px solid #cbd5e1',
+                                background: '#fff',
+                                color: '#475569',
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              다른 표현 ↻
+                            </button>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+                          {dom.options.map(opt => {
+                            const active = picked.includes(opt)
+                            const conflictReason = getConflictingSelection(dom.key, opt, checklist)
+                            const conflicting = conflictReason !== null
+                            const recReason = getRecommendedBySelection(dom.key, opt, checklist)
+                            const isRec = !active && !conflicting && recReason !== null
+                            const disabled = !checklistEditing || conflicting
+                            const tip = conflicting
+                              ? `'${conflictReason}' 항목과 동시에 해당할 수 없습니다.`
+                              : recReason
+                                ? `'${recReason}' 특성과 연관되어 추천됩니다.`
+                                : undefined
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                disabled={disabled}
+                                title={tip}
+                                onClick={() => handleToggleOption(dom.key, dom.label, opt, domIdx)}
+                                style={{
+                                  padding: '3px 8px',
+                                  borderRadius: 999,
+                                  fontSize: '0.75rem',
+                                  fontWeight: active ? 700 : isRec ? 600 : 500,
+                                  border: active
+                                    ? '1px solid #2563eb'
+                                    : conflicting
+                                      ? '1px solid #fca5a5'
+                                      : isRec
+                                        ? '1px dashed #2563eb'
+                                        : '1px solid #cbd5e1',
+                                  background: active
+                                    ? '#2563eb'
+                                    : conflicting
+                                      ? '#fef2f2'
+                                      : isRec
+                                        ? '#eff6ff'
+                                        : '#fff',
+                                  color: active
+                                    ? '#fff'
+                                    : conflicting
+                                      ? '#b91c1c'
+                                      : isRec
+                                        ? '#1d4ed8'
+                                        : '#334155',
+                                  opacity: conflicting ? 0.72 : !checklistEditing ? 0.78 : 1,
+                                  textDecoration: conflicting ? 'line-through' : 'none',
+                                  cursor: disabled ? 'not-allowed' : 'pointer',
+                                }}
+                              >
+                                {opt}
+                              </button>
+                            )
+                          })}
+                        </div>
+                        <AutoGrowTextarea
+                          readOnly={!checklistEditing}
+                          value={checklistNotes[dom.key] || ''}
+                          onChange={e => setChecklistNotes(prev => ({ ...prev, [dom.key]: e.target.value }))}
+                          placeholder="위 버튼을 누르면 특성 문장이 나타나며 직접 수정할 수 있습니다."
+                          style={{
+                            width: '100%',
+                            padding: '6px 8px',
+                            borderRadius: 6,
+                            border: '1px solid #cbd5e1',
+                            background: checklistEditing ? '#fff' : '#f1f5f9',
+                            fontSize: '0.8rem',
+                            lineHeight: 1.45,
+                            boxSizing: 'border-box',
+                          }}
+                        />
+                      </div>
+                    )
+                  })}
+                </div>
+
+                <div style={{ marginTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  {checklistSaved && !checklistEditing ? (
+                    <span style={{ fontSize: '0.84rem', fontWeight: 700, color: '#059669' }}>
+                      ✓ 저장됨 — 나중에 다시 들어와도 이어서 수정할 수 있습니다.
+                    </span>
+                  ) : (
+                    <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                      작성 중인 내용을 저장해 두면 나중에 다시 들어와 이어서 작성할 수 있습니다.
+                    </span>
+                  )}
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    {checklistEditing ? (
+                      <button
+                        type="button"
+                        disabled={savingProfile}
+                        onClick={() => handleSaveProfile('checklist')}
+                        style={{
+                          padding: '8px 18px',
+                          borderRadius: 8,
+                          border: 'none',
+                          background: '#2563eb',
+                          color: '#fff',
+                          fontWeight: 700,
+                          fontSize: '0.84rem',
+                          cursor: savingProfile ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        {savingProfile ? '저장 중...' : '저장'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setChecklistEditing(true)}
+                        style={{
+                          padding: '8px 18px',
+                          borderRadius: 8,
+                          border: '1px solid #2563eb',
+                          background: '#fff',
+                          color: '#2563eb',
+                          fontWeight: 700,
+                          fontSize: '0.84rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        수정
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 연계 과목 + 평가 역량 선택 + 다음 페이지 이동 (교과 평가 도우미 동일 규격) */}
+          <section className="card" style={{ padding: 16 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-                  <h2 style={{ fontSize: '1rem', fontWeight: 800, margin: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                  <h2 style={{ fontSize: '0.96rem', fontWeight: 800, margin: 0 }}>
                     연계 과목 선택 ({selectedSubjects.length}/{allSubjects.length})
+                    <HelpTip text="IEP 평가를 작성할 연계 과목을 1개 이상 선택하세요." />
                   </h2>
                   <div style={{ display: 'flex', gap: 6 }}>
-                    <button type="button" className="btn btn-secondary" onClick={() => setSelectedSubjects([...allSubjects])}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSubjects([...allSubjects])}
+                      style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.78rem', cursor: 'pointer' }}
+                    >
                       전체 선택
                     </button>
-                    <button type="button" className="btn btn-secondary" onClick={() => setSelectedSubjects([])}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSubjects([])}
+                      style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.78rem', cursor: 'pointer' }}
+                    >
                       전체 해제
                     </button>
                   </div>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   {allSubjects.map(subj => {
-                    const on = selectedSubjects.includes(subj)
+                    const checked = selectedSubjects.includes(subj)
                     return (
-                      <button
+                      <label
                         key={subj}
-                        type="button"
-                        onClick={() =>
-                          setSelectedSubjects(prev => (prev.includes(subj) ? prev.filter(x => x !== subj) : [...prev, subj]))
-                        }
                         style={{
-                          padding: '7px 14px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '6px 12px',
                           borderRadius: 8,
+                          border: checked ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                          background: checked ? '#eff6ff' : '#fff',
+                          fontWeight: checked ? 700 : 500,
+                          fontSize: '0.85rem',
                           cursor: 'pointer',
-                          fontWeight: 700,
-                          fontSize: '0.88rem',
-                          border: on ? '2px solid #2563eb' : '1px solid #cbd5e1',
-                          background: on ? '#2563eb' : '#fff',
-                          color: on ? '#fff' : '#334155',
                         }}
                       >
-                        {on ? '✓ ' : ''}{subj}
-                      </button>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedSubjects(prev => (prev.includes(subj) ? prev.filter(x => x !== subj) : [...prev, subj]))
+                          }
+                        />
+                        {subj}
+                      </label>
                     )
                   })}
                 </div>
               </div>
 
               <div>
-                <h2 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: 8 }}>
+                <h2 style={{ fontSize: '0.96rem', fontWeight: 800, marginBottom: 10 }}>
                   평가 역량 선택 ({selectedCompetencies.length}/{allCompetencies.length})
+                  <HelpTip text="IEP 평가에 반영할 핵심 역량을 1개 이상 선택하세요." />
                 </h2>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   {allCompetencies.map(comp => {
-                    const on = selectedCompetencies.includes(comp)
+                    const checked = selectedCompetencies.includes(comp)
                     return (
-                      <button
+                      <label
                         key={comp}
-                        type="button"
-                        onClick={() =>
-                          setSelectedCompetencies(prev => (prev.includes(comp) ? prev.filter(x => x !== comp) : [...prev, comp]))
-                        }
                         style={{
-                          padding: '7px 14px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '6px 12px',
                           borderRadius: 8,
+                          border: checked ? '2px solid #059669' : '1px solid #cbd5e1',
+                          background: checked ? '#ecfdf5' : '#fff',
+                          fontWeight: checked ? 700 : 500,
+                          fontSize: '0.85rem',
                           cursor: 'pointer',
-                          fontWeight: 700,
-                          fontSize: '0.88rem',
-                          border: on ? '2px solid #059669' : '1px solid #cbd5e1',
-                          background: on ? '#059669' : '#fff',
-                          color: on ? '#fff' : '#334155',
                         }}
                       >
-                        {on ? '✓ ' : ''}{comp}
-                      </button>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedCompetencies(prev => (prev.includes(comp) ? prev.filter(x => x !== comp) : [...prev, comp]))
+                          }
+                        />
+                        {comp}
+                      </label>
                     )
                   })}
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 8, borderTop: '1px solid #e2e8f0' }}>
-                <button type="button" className="btn btn-primary" onClick={handleGoPage2} style={{ padding: '10px 20px', fontSize: '0.96rem' }}>
+              <div style={{ marginTop: 4, display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={handleGoPage2}
+                  disabled={!classroom || !/^\d{4}$/.test(studentCode) || selectedSubjects.length === 0 || selectedCompetencies.length === 0}
+                  style={{
+                    padding: '10px 22px',
+                    borderRadius: 10,
+                    border: 'none',
+                    background:
+                      classroom && /^\d{4}$/.test(studentCode) && selectedSubjects.length > 0 && selectedCompetencies.length > 0
+                        ? '#2563eb'
+                        : '#94a3b8',
+                    color: '#fff',
+                    fontWeight: 800,
+                    fontSize: '0.92rem',
+                    cursor:
+                      classroom && /^\d{4}$/.test(studentCode) && selectedSubjects.length > 0 && selectedCompetencies.length > 0
+                        ? 'pointer'
+                        : 'not-allowed',
+                  }}
+                >
                   다음 페이지: 관찰 근거 · AI IEP 평가 작성 →
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+          </section>
+        </>
       )}
 
-      {/* ===================== 2페이지 ===================== */}
-      {page === 2 && (
-        <div style={{ display: 'grid', gap: 16 }}>
-          {/* 과목 · 역량 선택 바 */}
-          <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
-              <strong style={{ fontSize: '1rem' }}>
-                작성 대상: [{activeSubject}][{shortComp(activeCompetency)}]
-              </strong>
-              <button type="button" className="btn btn-secondary" onClick={() => setPage(1)}>
-                ← 1페이지: 학생·참고자료·특성 수정
-              </button>
+      {/* ===================== 2페이지: 관찰 근거 · AI IEP 평가 ===================== */}
+      {stepPage === 2 && (
+        <section className="card" style={{ padding: 16 }}>
+          {/* 상단 요약 + 이전 버튼 */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#1e293b' }}>
+              {gradeLabel} · {classroom} · 학생 {studentCode || '-'} (2학기)
+              <span style={{ marginLeft: 10, color: '#059669' }}>
+                전체 관찰 근거 {observations.length}건 · 현재 [{activeSubject}][{shortComp(activeCompetency)}] {currentPairObs.length}건
+              </span>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#475569', alignSelf: 'center' }}>과목:</span>
-              {selectedSubjects.map(s => (
+            <button
+              type="button"
+              onClick={() => setStepPage(1)}
+              style={{
+                padding: '6px 12px',
+                borderRadius: 8,
+                border: '1px solid #cbd5e1',
+                background: '#fff',
+                fontSize: '0.82rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              ← 이전 (학생·과목 설정)
+            </button>
+          </div>
+
+          {/* 과목 탭 */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, borderBottom: '1px solid #e2e8f0', paddingBottom: 10, marginBottom: 10 }}>
+            {selectedSubjects.map(subj => {
+              const cnt = observations.filter(o => o.subject === subj).length
+              const isAct = subj === activeSubject
+              return (
                 <button
-                  key={s}
+                  key={subj}
                   type="button"
-                  onClick={() => setActiveSubject(s)}
-                  className={activeSubject === s ? 'btn btn-primary' : 'btn btn-secondary'}
+                  onClick={() => setActiveSubject(subj)}
+                  style={{
+                    padding: '7px 14px',
+                    borderRadius: 8,
+                    border: isAct ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                    background: isAct ? '#2563eb' : '#fff',
+                    color: isAct ? '#fff' : '#1e293b',
+                    fontWeight: 700,
+                    fontSize: '0.86rem',
+                    cursor: 'pointer',
+                  }}
                 >
-                  {s}
+                  {subj} ({cnt})
                 </button>
-              ))}
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#475569', alignSelf: 'center' }}>역량:</span>
-              {selectedCompetencies.map(c => (
+              )
+            })}
+          </div>
+
+          {/* 역량 탭 */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
+            {selectedCompetencies.map(comp => {
+              const isAct = comp === activeCompetency
+              return (
                 <button
-                  key={c}
+                  key={comp}
                   type="button"
-                  onClick={() => setActiveCompetency(c)}
+                  onClick={() => setActiveCompetency(comp)}
                   style={{
                     padding: '6px 12px',
                     borderRadius: 8,
-                    cursor: 'pointer',
+                    border: isAct ? '2px solid #059669' : '1px solid #cbd5e1',
+                    background: isAct ? '#059669' : '#fff',
+                    color: isAct ? '#fff' : '#1e293b',
                     fontWeight: 700,
-                    fontSize: '0.85rem',
-                    border: activeCompetency === c ? '2px solid #059669' : '1px solid #cbd5e1',
-                    background: activeCompetency === c ? '#059669' : '#fff',
-                    color: activeCompetency === c ? '#fff' : '#334155',
+                    fontSize: '0.83rem',
+                    cursor: 'pointer',
                   }}
                 >
-                  {c}
+                  {comp}
                 </button>
-              ))}
-            </div>
+              )
+            })}
           </div>
 
-          {/* 누가기록 방식 관찰 근거 작성 */}
-          <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-              <h2 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0 }}>
+          {/* 관찰 근거 작성 */}
+          <div style={{ border: '1px solid #e2e8f0', borderRadius: 10, padding: 12, background: '#fff' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+              <h2 style={{ fontSize: '0.96rem', fontWeight: 800, margin: 0 }}>
                 [{activeSubject}][{shortComp(activeCompetency)}] 관찰 근거 작성 (총 {currentPairObs.length}건 · 11-2월 {obs11_2.length}건 / 8-10월 {obs8_10.length}건)
+                <HelpTip text="실제 수업에서 관찰한 활동 상황, 학생 반응, 촉구 수준을 구체적으로 입력해 저장하세요." />
               </h2>
-              <button type="button" className="btn btn-secondary" onClick={handleLoadObsExamples} disabled={loadingExamples}>
+              <button
+                type="button"
+                onClick={handleLoadObsExamples}
+                disabled={loadingExamples}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                  border: '1px solid #2563eb',
+                  background: '#eff6ff',
+                  color: '#1d4ed8',
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  cursor: loadingExamples ? 'not-allowed' : 'pointer',
+                }}
+              >
                 {loadingExamples ? '예시 생성 중...' : '✨ 학생 특성 기반 관찰 예시 제안'}
               </button>
             </div>
 
             {obsExamples.length > 0 && (
-              <div style={{ marginBottom: 12, padding: 10, background: '#eff6ff', borderRadius: 8, border: '1px solid #bfdbfe' }}>
-                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1d4ed8', marginBottom: 6 }}>
-                  클릭하면 아래 관찰 근거 입력창에 반영됩니다 (실제 관찰 사실에 맞게 수정 후 저장하세요):
-                </div>
-                <div style={{ display: 'grid', gap: 6 }}>
-                  {obsExamples.map((ex, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setObsText(ex)}
-                      style={{
-                        textAlign: 'left',
-                        padding: '6px 10px',
-                        borderRadius: 6,
-                        border: '1px solid #93c5fd',
-                        background: '#fff',
-                        cursor: 'pointer',
-                        fontSize: '0.86rem',
-                        color: '#1e293b',
-                      }}
-                    >
-                      + {ex}
-                    </button>
-                  ))}
-                </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 6, marginBottom: 10 }}>
+                {obsExamples.map((ex, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setObsText(ex)}
+                    style={{
+                      textAlign: 'left',
+                      padding: '7px 9px',
+                      borderRadius: 6,
+                      border: '1px solid #cbd5e1',
+                      background: '#f8fafc',
+                      cursor: 'pointer',
+                      fontSize: '0.79rem',
+                      color: '#1e293b',
+                      lineHeight: 1.35,
+                    }}
+                  >
+                    + {ex}
+                  </button>
+                ))}
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, marginBottom: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, marginBottom: 8 }}>
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: 4 }}>관찰 시기</label>
-                <select className="form-select" value={obsPeriod} onChange={e => setObsPeriod(e.target.value as '11-2월' | '8-10월')} style={{ width: '100%' }}>
+                <select
+                  value={obsPeriod}
+                  onChange={e => setObsPeriod(e.target.value as '11-2월' | '8-10월')}
+                  style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.84rem' }}
+                >
                   <option value="11-2월">11-2월</option>
                   <option value="8-10월">8-10월</option>
                 </select>
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: 4 }}>관찰일</label>
-                <input type="date" className="form-input" value={obsDate} max={todayKst} onChange={e => setObsDate(e.target.value)} style={{ width: '100%' }} />
+                <input
+                  type="date"
+                  value={obsDate}
+                  max={todayKst}
+                  onChange={e => setObsDate(e.target.value)}
+                  style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.84rem', boxSizing: 'border-box' }}
+                />
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: 4 }}>촉구 수준</label>
-                <select className="form-select" value={obsPrompt} onChange={e => setObsPrompt(e.target.value)} style={{ width: '100%' }}>
+                <select
+                  value={obsPrompt}
+                  onChange={e => setObsPrompt(e.target.value)}
+                  style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: '0.84rem' }}
+                >
                   {PROMPT_LEVELS.map(pl => (
-                    <option key={pl} value={pl}>{pl}</option>
+                    <option key={pl} value={pl}>
+                      {pl}
+                    </option>
                   ))}
                 </select>
               </div>
             </div>
 
-            <AutoTextarea
+            <textarea
+              rows={3}
               value={obsText}
-              onChange={setObsText}
-              minRows={3}
+              onChange={e => setObsText(e.target.value)}
               placeholder="누가기록을 입력하듯 실제 관찰한 활동 상황, 학생 반응, 의사소통 방식, 촉구 수준을 구체적으로 작성하세요."
+              style={{
+                width: '100%',
+                padding: 8,
+                borderRadius: 6,
+                border: '1px solid #cbd5e1',
+                fontSize: '0.85rem',
+                background: '#fff',
+                boxSizing: 'border-box',
+              }}
             />
 
-            <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="button" className="btn btn-primary" onClick={handleSaveObservation} disabled={savingObs}>
-                {savingObs ? '저장 중...' : '실제 수행 확인 후 저장'}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+              <button
+                type="button"
+                disabled={savingObs || !obsText.trim()}
+                onClick={handleSaveObservation}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: obsText.trim() ? '#059669' : '#94a3b8',
+                  color: '#fff',
+                  fontWeight: 700,
+                  fontSize: '0.83rem',
+                  cursor: obsText.trim() ? 'pointer' : 'not-allowed',
+                }}
+              >
+                {savingObs ? '저장 중...' : '✓ 실제 수행 확인 후 저장'}
               </button>
             </div>
 
             {currentPairObs.length > 0 && (
-              <div style={{ marginTop: 14, display: 'grid', gap: 8 }}>
+              <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 5 }}>
                 {currentPairObs.map(o => (
                   <div
                     key={o.obs_id}
                     style={{
-                      padding: '8px 12px',
-                      borderRadius: 8,
-                      border: '1px solid #e2e8f0',
-                      background: '#f8fafc',
                       display: 'flex',
                       justifyContent: 'space-between',
-                      alignItems: 'flex-start',
-                      gap: 10,
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '6px 10px',
+                      borderRadius: 6,
+                      background: '#f8fafc',
+                      fontSize: '0.82rem',
                     }}
                   >
-                    <div style={{ fontSize: '0.88rem' }}>
-                      <div style={{ fontSize: '0.78rem', color: '#475569', fontWeight: 700, marginBottom: 2 }}>
-                        [{o.period}] {o.observed_date} {o.prompt_level ? `· ${o.prompt_level}` : ''}
-                      </div>
-                      <div>{o.observation}</div>
+                    <div>
+                      <strong style={{ color: '#1e40af', marginRight: 8 }}>
+                        [{o.period}] {o.observed_date}
+                      </strong>
+                      {o.prompt_level && <span style={{ color: '#475569', marginRight: 6 }}>({o.prompt_level})</span>}
+                      <span>{o.observation}</span>
                     </div>
-                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                      <button type="button" className="btn btn-secondary" onClick={() => handleCopy(o.observation, '관찰 근거를')} style={{ padding: '3px 8px', fontSize: '0.76rem' }}>
+                    <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(o.observation, '관찰 근거를')}
+                        style={{ padding: '2px 6px', fontSize: '0.74rem', borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}
+                      >
                         복사
                       </button>
-                      <button type="button" className="btn btn-secondary" onClick={() => handleDeleteObservation(o.obs_id)} style={{ padding: '3px 8px', fontSize: '0.76rem', color: '#b91c1c' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteObservation(o.obs_id)}
+                        style={{ padding: '2px 6px', fontSize: '0.74rem', borderRadius: 4, border: '1px solid #fecaca', background: '#fef2f2', color: '#b91c1c', cursor: 'pointer' }}
+                      >
                         삭제
                       </button>
                     </div>
@@ -1164,66 +1789,154 @@ export default function IepEvalHelperWorkspace({
             )}
           </div>
 
-          {/* 11-2월 평가 & 2학기 평가 생성 카드 */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
-            {([
-              { type: '11-2월' as const, key: key11_2, count: obs11_2.length, title: `[${activeSubject}][${shortComp(activeCompetency)}] 11-2월 평가 (${obs11_2.length}건 기반)` },
-              { type: '2학기' as const, key: keySem2, count: currentPairObs.length, title: `[${activeSubject}][${shortComp(activeCompetency)}] 2학기 평가 (${currentPairObs.length}건 기반)` },
-            ]).map(card => {
+          {/* AI 11-2월 평가 & 2학기 평가 생성 영역 */}
+          <div style={{ marginTop: 20, paddingTop: 16, borderTop: '2px solid #e2e8f0', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 16 }}>
+            {[
+              {
+                type: '11-2월' as const,
+                key: key11_2,
+                title: `[${activeSubject}][${shortComp(activeCompetency)}] 11-2월 평가 (${obs11_2.length}건 기반)`,
+              },
+              {
+                type: '2학기' as const,
+                key: keySem2,
+                title: `[${activeSubject}][${shortComp(activeCompetency)}] 2학기 평가 (${currentPairObs.length}건 기반)`,
+              },
+            ].map(card => {
               const val = evalDrafts[card.key] || ''
               const neis = neisMap[card.key]
+              const isSaved = Boolean(evalSavedMap[card.key])
+              const isEditing = evalEditingMap[card.key] !== false
               return (
-                <div key={card.type} className="card" style={{ display: 'grid', gap: 10 }}>
+                <div key={card.type} style={{ border: '1px solid #e2e8f0', borderRadius: 10, padding: 12, background: '#fff', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                    <h3 style={{ fontSize: '1rem', fontWeight: 800, margin: 0 }}>{card.title}</h3>
+                    <h3 style={{ fontSize: '0.94rem', fontWeight: 800, margin: 0 }}>{card.title}</h3>
                     <button
                       type="button"
-                      className="btn btn-primary"
-                      onClick={() => handleGenerateEval(card.type)}
                       disabled={generatingKey === card.key}
+                      onClick={() => handleGenerateEval(card.type)}
+                      style={{
+                        padding: '7px 12px',
+                        borderRadius: 8,
+                        border: 'none',
+                        background: '#7c3aed',
+                        color: '#fff',
+                        fontWeight: 700,
+                        fontSize: '0.82rem',
+                        cursor: generatingKey === card.key ? 'not-allowed' : 'pointer',
+                      }}
                     >
-                      {generatingKey === card.key ? 'AI 생성 중...' : `✨ AI ${card.type} 평가 초안 생성`}
+                      {generatingKey === card.key ? '생성 중...' : `✨ AI ${card.type} 초안 생성`}
                     </button>
                   </div>
 
-                  <AutoTextarea
+                  <textarea
+                    rows={5}
+                    readOnly={!isEditing}
                     value={val}
-                    onChange={v => setEvalDrafts(prev => ({ ...prev, [card.key]: v }))}
-                    minRows={5}
+                    onChange={e => setEvalDrafts(prev => ({ ...prev, [card.key]: e.target.value }))}
                     placeholder={`${card.title} 문장이 여기에 생성됩니다. 관찰 근거와 대조하여 직접 수정한 뒤 저장·복사하세요.`}
+                    style={{
+                      width: '100%',
+                      padding: 10,
+                      borderRadius: 8,
+                      border: '1px solid #cbd5e1',
+                      background: isEditing ? '#fff' : '#f8fafc',
+                      fontSize: '0.88rem',
+                      lineHeight: 1.55,
+                      boxSizing: 'border-box',
+                    }}
                   />
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     <span style={{ fontSize: '0.8rem', color: '#475569' }}>
-                      {val.length}자 · {utf8Bytes(val)}Byte (UTF-8)
+                      <strong>{utf8Bytes(val)}Byte</strong> ({val.length}자)
+                      {isSaved && !isEditing && (
+                        <span style={{ marginLeft: 8, color: '#059669', fontWeight: 700 }}>✓ 저장됨</span>
+                      )}
                     </span>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button type="button" className="btn btn-secondary" onClick={() => handleCheckNeis(card.type)}>
-                        NEIS 검사
-                      </button>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <button
                         type="button"
-                        className="btn btn-primary"
-                        onClick={() => handleSaveEval(card.type)}
-                        disabled={savingEvalKey === card.key}
+                        onClick={() => handleCheckNeis(card.type)}
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: 8,
+                          border: '1px solid #0284c7',
+                          background: '#f0f9ff',
+                          color: '#0369a1',
+                          fontWeight: 700,
+                          fontSize: '0.78rem',
+                          cursor: 'pointer',
+                        }}
                       >
-                        {savingEvalKey === card.key ? '저장 중...' : '저장'}
+                        기재요령 검사
                       </button>
-                      <button type="button" className="btn btn-secondary" onClick={() => handleCopy(val, `${card.title} 문장을`)}>
-                        나이스 복사
+                      {isEditing ? (
+                        <button
+                          type="button"
+                          disabled={savingEvalKey === card.key || !val.trim()}
+                          onClick={() => handleSaveEval(card.type)}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: 8,
+                            border: 'none',
+                            background: val.trim() ? '#2563eb' : '#94a3b8',
+                            color: '#fff',
+                            fontWeight: 700,
+                            fontSize: '0.78rem',
+                            cursor: val.trim() ? 'pointer' : 'not-allowed',
+                          }}
+                        >
+                          {savingEvalKey === card.key ? '저장 중...' : '저장'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setEvalEditingMap(prev => ({ ...prev, [card.key]: true }))}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: 8,
+                            border: '1px solid #2563eb',
+                            background: '#fff',
+                            color: '#2563eb',
+                            fontWeight: 700,
+                            fontSize: '0.78rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          수정
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={!val.trim()}
+                        onClick={() => handleCopy(val, `${card.title} 문장을`)}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: 8,
+                          border: 'none',
+                          background: val.trim() ? '#059669' : '#94a3b8',
+                          color: '#fff',
+                          fontWeight: 700,
+                          fontSize: '0.78rem',
+                          cursor: val.trim() ? 'pointer' : 'not-allowed',
+                        }}
+                      >
+                        📋 나이스 복사
                       </button>
                     </div>
                   </div>
 
                   {neis && (
-                    <div style={{ padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #cbd5e1', fontSize: '0.82rem' }}>
+                    <div style={{ padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #cbd5e1', fontSize: '0.8rem' }}>
                       <div style={{ fontWeight: 700, marginBottom: 4 }}>{neis.byte_guide}</div>
                       {neis.issues.length === 0 ? (
                         <div style={{ color: '#047857', fontWeight: 700 }}>✓ 특이 지적 사항 없음</div>
                       ) : (
                         <ul style={{ margin: 0, paddingLeft: 18 }}>
                           {neis.issues.map((iss, i) => (
-                            <li key={i} style={{ color: iss.level === 'error' ? '#b91c1c' : '#b45309' }}>
+                            <li key={i} style={{ color: iss.level === 'error' ? '#dc2626' : '#b45309' }}>
                               {iss.message}
                             </li>
                           ))}
@@ -1235,7 +1948,7 @@ export default function IepEvalHelperWorkspace({
               )
             })}
           </div>
-        </div>
+        </section>
       )}
     </div>
   )

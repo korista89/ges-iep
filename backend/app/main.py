@@ -1024,6 +1024,88 @@ def eval_helper_2026_save_profile(req: HelperProfileSaveReq, user=Depends(curren
     return {"ok": True, "profile": saved}
 
 
+@app.get("/api/v1/eval-helper-2026/import-curriculum-checklist")
+def eval_helper_2026_import_curriculum_checklist(
+    classroom: str,
+    code: str,
+    year: str = "2026",
+    user=Depends(current_user),
+):
+    _check_helper_scope(classroom, user, "read")
+    clean_code = _check_helper_code(code)
+    if not settings.CURRICULUM_SHEET_URL:
+        return {
+            "found": False,
+            "configured": False,
+            "source": "교과 평가 도우미",
+            "message": "교과 평가 도우미 시트(CURRICULUM_SHEET_URL)가 연결되지 않았습니다.",
+        }
+    try:
+        book = client().open_by_url(settings.CURRICULUM_SHEET_URL)
+        ws = book.worksheet("학생기초정보")
+        rows = ws.get_all_values()
+    except gspread.WorksheetNotFound:
+        return {
+            "found": False,
+            "configured": True,
+            "source": "교과 평가 도우미",
+            "message": "교과 평가 도우미에 저장된 학생기초정보가 없습니다.",
+        }
+    except Exception as exc:
+        raise HTTPException(503, f"교과 평가 도우미 시트를 읽지 못했습니다: {exc}")
+
+    if len(rows) <= 1:
+        return {
+            "found": False,
+            "configured": True,
+            "source": "교과 평가 도우미",
+            "message": "교과 평가 도우미에 작성된 기능 특성 체크리스트가 없습니다.",
+        }
+
+    headers = rows[0]
+    latest = None
+    for row in rows[1:]:
+        rec = {headers[i]: (row[i] if i < len(row) else "") for i in range(len(headers))}
+        if (
+            rec.get("학년도", "").strip() == year
+            and rec.get("학급명", "").strip() == classroom
+            and rec.get("학생코드", "").strip() == clean_code
+        ):
+            latest = rec
+
+    if not latest:
+        return {
+            "found": False,
+            "configured": True,
+            "source": "교과 평가 도우미",
+            "message": "교과 평가 도우미에 해당 학생의 기능 특성 체크리스트가 없습니다.",
+        }
+
+    try:
+        doc = json.loads(latest.get("기초문서JSON", "") or "{}")
+    except Exception:
+        doc = {}
+    checklist = doc.get("checklist") if isinstance(doc.get("checklist"), dict) else {}
+    checklist_notes = doc.get("checklist_notes") if isinstance(doc.get("checklist_notes"), dict) else {}
+    has_data = any(bool(v) for v in checklist.values()) or any(bool(str(v).strip()) for v in checklist_notes.values())
+    if not has_data:
+        return {
+            "found": False,
+            "configured": True,
+            "source": "교과 평가 도우미",
+            "message": "교과 평가 도우미에 작성된 기능 특성 체크리스트 항목이 없습니다.",
+        }
+
+    return {
+        "found": True,
+        "configured": True,
+        "source": "교과 평가 도우미",
+        "checklist": checklist,
+        "checklist_notes": checklist_notes,
+        "updated_at": latest.get("수정일시", ""),
+    }
+
+
 @app.post("/api/v1/eval-helper-2026/extract-clues")
 def eval_helper_2026_extract_clues(req: HelperExtractReq, user=Depends(current_user)):
     return extract_student_clues(

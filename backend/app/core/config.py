@@ -18,6 +18,7 @@ def sheet_id(url: str) -> str:
 class Settings:
     SHEET_URL = os.getenv("SHEET_URL", "")
     ACCOUNTS_SHEET_URL = os.getenv("ACCOUNTS_SHEET_URL", "")
+    CURRICULUM_SHEET_URL = os.getenv("CURRICULUM_SHEET_URL", "")
     AUTH_SECRET = os.getenv("AUTH_SECRET", "")
     AUTH_TOKEN_TTL_MINUTES = 480
     AUTH_COOKIE_NAME = "ges_iep_session"
