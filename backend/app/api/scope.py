@@ -151,10 +151,10 @@ def in_scope(cls: Optional[str], scope: Optional[str]) -> bool:
 
 
 def classes_in_scope(scope: Optional[str]) -> list:
-    """범위 안 학급 목록(학교 순서). 화면의 학급 고르기에 쓴다."""
+    """범위 안 학급 목록(학교 순서, 예비 제외). 화면의 학급 고르기에 쓴다."""
     seen = []
     for v in CLASS_MAP.values():
-        if v not in seen and in_scope(v, scope):
+        if v not in seen and v != "예비" and in_scope(v, scope):
             seen.append(v)
     return seen
 

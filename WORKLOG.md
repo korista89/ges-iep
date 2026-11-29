@@ -93,3 +93,8 @@
 - 배포: `backend/app/main.py`에 Vercel 루트 실행용 `sys.path` 보강(`c0cb051`)을 반영해 `ges-iep` 프로덕션(`dpl_HiA5dVxrhUW5MbQKvAoDu6unCUzR`)에 배포·별칭(`https://ges-iep.vercel.app`) 연결 완료.
 - 검증: 운영 엔드포인트(`/`, `/login`, `/api/v1/auth/accounts` 200 · 보호 API `/auth/me`, `/student-profiles`, `/iep/plans`, `/monitoring/trials`, `/meetings` 비로그인 401)와 Chrome 비로그인 `/login` 이동·계정 탭 3종·콘솔 오류 0건 확인.
 - 유지·대기: 운영 시트 쓰기 0건, PBSTeam 저장소 무변경, Git 원격 push는 승인 대기.
+
+### 2026-11-29 운영 홈 개편 마무리 — 문서 라우트 복구
+- 복구: 운영 홈 대시보드 개편으로 사라졌던 문서 화면 5개를 독립 라우트로 되살림(`/eval-2026`·`/profile`·`/iep`·`/monitoring`·`/meeting`). 기존 `Eval2026Doc`·`StudentProfileDoc`·`IepDoc`·`MonitoringDoc`·`MeetingDoc`을 `AuthCheck`→`AppShell`→`ClassGate` 안에서 그대로 렌더하고, 학급 미배정 계정에는 안내 카드를 보여 준다.
+- 정리: 로그인 과정부장 목록을 실계정(`/auth/accounts`) 우선으로 바꾸고 하드코딩 ID는 폴백으로만 사용, 홈 KPI 호출을 `apiRequest`로 통일, `/api/v1/overview`의 `2026평가` 탭 중복 읽기 제거, `*.tsbuildinfo`·`.serena/` Git 제외.
+- 검증: `tsc` 0오류·`next lint` 0건·`next build` 라우트 9개 생성·백엔드 21건 통과. `next start`(3101)에서 `/`·`/login`·`/eval-2026`·`/profile`·`/iep`·`/monitoring`·`/meeting`·`/status`·`/flowchart` 전부 HTTP 200 확인. 운영 시트 쓰기 0건, push는 승인 대기.

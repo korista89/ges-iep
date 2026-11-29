@@ -15,9 +15,12 @@
 data/
 raw/
 # 빌드
+*.tsbuildinfo
 node_modules/
 .next/
 .venv/
 __pycache__/
 *.pyc
 .vercel/
+# 로컬 에이전트 상태
+.serena/

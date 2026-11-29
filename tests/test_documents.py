@@ -227,3 +227,24 @@ class DocumentsTest(unittest.TestCase):
         # 실명 포함 거부
         bad = {**payload, "agenda": "김철수 교사 의견으로 계획을 확정함."}
         self.assertEqual(self.browser.post("/api/v1/meetings", json=bad).status_code, 422)
+
+
+    def test_overview_and_sibling_session_fields(self):
+        me = self.login().json()
+        self.assertEqual(me["id"], "qa")
+        self.assertEqual(me["role"], "teacher")
+        self.assertEqual(me["classes"], ["고1-1"])
+        self.assertEqual(me["scope"], "고1-1")
+
+        # 학생 특성 1건 저장 후 overview 집계 확인
+        self.browser.post(
+            "/api/v1/student-profiles",
+            json={"year": "2027", "classroom": "고1-1", "code": "9001", "learning": "시각 절차표로 수행함."},
+        )
+        ov = self.browser.get("/api/v1/overview", params={"year": "2027"})
+        self.assertEqual(ov.status_code, 200, ov.text)
+        data = ov.json()
+        self.assertEqual(data["class_count"], 1)
+        self.assertEqual(data["student_count"], 3)
+        self.assertEqual(data["profile_count"], 1)
+        self.assertEqual(data["by_class"][0]["classroom"], "고1-1")

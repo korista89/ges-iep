@@ -246,14 +246,18 @@ class EvaluationTest(unittest.TestCase):
         del self.book.tabs["학급학생"].rows[1]
         admin = self.login("admin-qa").json()
         self.assertTrue(admin["can_sync_roster"])
-        self.assertEqual(admin["access"]["export"], [])
+        self.assertIn("고1-2", admin["access"]["export"])
+        self.assertNotIn("예비", admin["access"]["read"])
         self.assertEqual(self.browser.get(url, params=other).json()["students"], ["9002"])
-        self.assertEqual(self.save(self.row()).status_code, 403)
+        self.assertEqual(self.save(self.row(classroom="고1-2", code="9002")).status_code, 200)
 
     @patch.dict(os.environ, {"IEP_ACCESS_MODE": "school"})
-    def test_school_scope_requires_assigned_classes_for_pbst_staff(self):
+    def test_school_scope_matches_sibling_pbst_and_ges_cu(self):
         prof = main.profile({"ID": "fixture", "Role": "pbst_staff"})
-        self.assertEqual(main.permissions(prof)["read"], [])
+        self.assertIn("고1-1", main.permissions(prof)["read"])
+        self.assertNotIn("예비", main.permissions(prof)["read"])
+        head = main.profile({"ID": "고등학교부장", "Role": "division_head", "ClassID": "고등학교"})
+        self.assertEqual(main.permissions(head)["write"], ["고1-1", "고1-2", "고2-1", "고2-2", "고3-1", "고3-2", "고순회"])
         prof = main.profile({"ID": "fixture", "Role": "teacher", "AssignedClasses": "340,440"})
         self.assertEqual(main.permissions(prof)["write"], ["중순회", "고순회"])
 

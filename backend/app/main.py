@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.adapters.sheets.client import get_cached, get_sheets_client, open_main_sheet, set_cached
 from app.adapters.sheets.resilience import SheetUnavailable, begin_request, end_request, invalidate_worksheet_lookups
-from app.api.scope import account_profile
+from app.api.scope import NO_SCOPE, account_profile, user_scope
 from app.api.pilot import permissions, school_mode
 from app.core import login_throttle
 from app.core.config import settings, sheet_id
@@ -131,7 +131,13 @@ def account(user_id):
 
 
 def profile(row):
-    return {**account_profile(row), "class_id": row.get("ClassID", ""), "id": row["ID"].strip()}
+    return {
+        **account_profile(row),
+        "class_id": str(row.get("ClassID", "")).strip(),
+        "class_name": str(row.get("ClassName", "")).strip(),
+        "name": str(row.get("Name", "") or row["ID"]).strip(),
+        "id": row["ID"].strip(),
+    }
 
 
 def current_user(ges_iep_session: str | None = Cookie(default=None)):
@@ -197,8 +203,23 @@ def check_expiration(row):
 
 def session_info(user):
     access = permissions(user)
-    return {"classes": access["read"], "access": access, "ai_mode": ai_mode(),
-            "school_roster": school_mode(), "can_sync_roster": school_mode() and user["account_admin"]}
+    scope = user_scope(user)
+    return {
+        "id": user["id"],
+        "name": user.get("name") or user["id"],
+        "role": user["role"],
+        "group": user["group"],
+        "class_id": user.get("class_id", ""),
+        "class_name": user.get("class_name", ""),
+        "scope": None if scope == NO_SCOPE else scope,
+        "account_admin": user["account_admin"],
+        "privacy_mode": "2027_FULL_ZERO_PII",
+        "classes": access["read"],
+        "access": access,
+        "ai_mode": ai_mode(),
+        "school_roster": school_mode(),
+        "can_sync_roster": school_mode() and user["account_admin"],
+    }
 
 
 @app.get("/api/v1/auth/accounts")
@@ -673,3 +694,75 @@ def upsert_meeting(item: MeetingInput, user=Depends(current_user)):
     require_enrolled(item.classroom, [item.code])
     ws = worksheet("협의록", MEETING_HEADERS)
     return save_meeting(ws, item.model_dump(), account_tag(user["id"]))
+
+
+@app.get("/api/v1/overview")
+def overview(year: str = "2027", user=Depends(current_user)):
+    """운영 홈 KPI 및 학급별 작성 현황 집계(담당 학급 범위 내)."""
+    allowed = permissions(user)["read"]
+    allowed_set = set(allowed)
+    book = open_main_sheet(client())
+
+    def safe_rows(tab_title: str) -> list[list[str]]:
+        try:
+            return book.worksheet(tab_title).get_all_values()
+        except gspread.WorksheetNotFound:
+            return []
+
+    roster_map = {}
+    if school_mode():
+        try:
+            roster_map = read_roster(book.worksheet(TITLE))
+        except gspread.WorksheetNotFound:
+            roster_map = {}
+
+    eval_rows = safe_rows("2026평가")
+    eval_records, _ = read_history(eval_rows, HEADERS, LEGACY_HEADERS, FIELDS) if eval_rows else ({}, {})
+    eval_list = [r for k, r in eval_records.items() if k[0] in allowed_set]
+
+    prof_rows = safe_rows("학생")
+    iep_rows = safe_rows("IEP")
+    period_rows = safe_rows("IEP기간")
+    trial_rows = safe_rows("시행기록")
+    meet_rows = safe_rows("협의록")
+
+    profiles = [p for cls in allowed for p in read_student_profiles(prof_rows, cls, year)] if prof_rows else []
+    ieps = [p for cls in allowed for p in read_iep_plans(iep_rows, period_rows, cls, year)] if (iep_rows or period_rows) else []
+    trials = [t for cls in allowed for t in read_trial_records(trial_rows, cls, year)] if trial_rows else []
+    meetings = [m for cls in allowed for m in read_meetings(meet_rows, cls, year)] if meet_rows else []
+
+    by_class = []
+    for cls in allowed:
+        cls_students = sorted(code for code, c in roster_map.items() if c == cls)
+        cls_evals = [e for e in eval_list if e["classroom"] == cls]
+        cls_profiles = [p for p in profiles if p["classroom"] == cls]
+        cls_ieps = [p for p in ieps if p["classroom"] == cls]
+        cls_trials = [t for t in trials if t["classroom"] == cls]
+        cls_meetings = [m for m in meetings if m["classroom"] == cls]
+        by_class.append(
+            {
+                "classroom": cls,
+                "student_count": len(cls_students),
+                "eval2026_count": len(cls_evals),
+                "eval2026_students": len({e["code"] for e in cls_evals if e.get("period_eval") or e.get("semester_eval")}),
+                "profile_count": len(cls_profiles),
+                "iep_count": len(cls_ieps),
+                "iep_students": len({p["code"] for p in cls_ieps}),
+                "trial_count": len(cls_trials),
+                "meeting_count": len(cls_meetings),
+            }
+        )
+
+    return {
+        "year": year,
+        "class_count": len(allowed),
+        "student_count": sum(item["student_count"] for item in by_class),
+        "eval2026_count": len(eval_list),
+        "eval2026_students": len({(e["classroom"], e["code"]) for e in eval_list if e.get("period_eval") or e.get("semester_eval")}),
+        "profile_count": len(profiles),
+        "iep_count": len(ieps),
+        "iep_students": len({(p["classroom"], p["code"]) for p in ieps}),
+        "trial_count": len(trials),
+        "meeting_count": len(meetings),
+        "by_class": by_class,
+    }
