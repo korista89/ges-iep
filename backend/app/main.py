@@ -28,7 +28,7 @@ from app.api.scope import NO_SCOPE, account_profile, user_scope
 from app.api.pilot import permissions, school_mode
 from app.core import login_throttle
 from app.core.config import settings, sheet_id
-from app.core.security import create_access_token, decode_access_token, delete_session_cookie, set_session_cookie, verify_password_compat
+from app.core.security import create_access_token, decode_access_token, decode_sso_token, delete_session_cookie, set_session_cookie, verify_password_compat
 from app.core.time import now_kst, today_kst
 from app.services.evaluation_draft import (
     ai_mode,
@@ -220,6 +220,10 @@ class Login(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+class SsoLogin(BaseModel):
+    token: str = Field(min_length=1, max_length=4096)
+
+
 def check_expiration(row):
     expires = row.get("PwExpires", "").strip()
     if expires:
@@ -307,6 +311,18 @@ def login(body: Login, response: Response):
     session = session_info(profile(row))
     login_throttle.record_success(user_id)
     audit("로그인", user_id)
+    set_session_cookie(response, create_access_token({"sub": user_id}))
+    return session
+
+
+@app.post("/api/v1/auth/sso")
+def sso_login(body: SsoLogin, response: Response):
+    payload = decode_sso_token(body.token.strip(), expected_audience="ges-iep")
+    user_id = str(payload.get("sub") or "").strip()
+    row = account(user_id)
+    check_expiration(row)
+    session = session_info(profile(row))
+    audit("SSO 로그인", user_id)
     set_session_cookie(response, create_access_token({"sub": user_id}))
     return session
 

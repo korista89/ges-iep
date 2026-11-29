@@ -98,8 +98,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [applyUser])
 
   useEffect(() => {
-    void fetchCurrentUser()
-  }, [fetchCurrentUser])
+    const run = async () => {
+      const rawHash = typeof window !== 'undefined' ? window.location.hash : ''
+      const hashParams = new URLSearchParams(rawHash.startsWith('#') ? rawHash.slice(1) : '')
+      const ssoToken = hashParams.get('sso')
+      if (ssoToken) {
+        // 처리 즉시 주소창에서 SSO 토큰 제거
+        window.history.replaceState(null, '', window.location.pathname + window.location.search)
+        try {
+          const res = await fetch('/api/v1/auth/sso', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: ssoToken }),
+            cache: 'no-store',
+          })
+          if (res.ok) {
+            const data = await res.json()
+            applyUser(normalizeUser(data))
+            setLoading(false)
+            return
+          }
+        } catch {
+          // SSO 실패 시 기존 세션 확인으로 폴백
+        }
+      }
+      await fetchCurrentUser()
+    }
+    void run()
+  }, [applyUser, fetchCurrentUser])
 
   const login = useCallback(
     (userData: IepUser) => {

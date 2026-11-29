@@ -141,3 +141,37 @@ def delete_session_cookie(response: Response) -> None:
         httponly=True,
         samesite="lax"
     )
+
+
+def decode_sso_token(token: str, expected_audience: str = "ges-iep") -> Dict[str, Any]:
+    """PBSTeam에서 발급한 단기 SSO JWT를 검증한다."""
+    secret = (settings.SSO_SECRET or "").strip()
+    if not secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="SSO 설정 오류: SSO_SECRET 환경변수가 설정되지 않았습니다."
+        )
+    try:
+        payload = jwt.decode(
+            token,
+            secret,
+            algorithms=["HS256"],
+            audience=expected_audience,
+            issuer="gespbs",
+        )
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="SSO 토큰이 만료되었습니다. 다시 시도해 주세요."
+        )
+    except jwt.InvalidTokenError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="유효하지 않은 SSO 토큰입니다."
+        )
+    if payload.get("purpose") != "sso" or not str(payload.get("sub") or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="유효하지 않은 SSO 토큰입니다."
+        )
+    return payload
