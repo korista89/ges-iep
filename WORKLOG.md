@@ -98,3 +98,8 @@
 - 복구: 운영 홈 대시보드 개편으로 사라졌던 문서 화면 5개를 독립 라우트로 되살림(`/eval-2026`·`/profile`·`/iep`·`/monitoring`·`/meeting`). 기존 `Eval2026Doc`·`StudentProfileDoc`·`IepDoc`·`MonitoringDoc`·`MeetingDoc`을 `AuthCheck`→`AppShell`→`ClassGate` 안에서 그대로 렌더하고, 학급 미배정 계정에는 안내 카드를 보여 준다.
 - 정리: 로그인 과정부장 목록을 실계정(`/auth/accounts`) 우선으로 바꾸고 하드코딩 ID는 폴백으로만 사용, 홈 KPI 호출을 `apiRequest`로 통일, `/api/v1/overview`의 `2026평가` 탭 중복 읽기 제거, `*.tsbuildinfo`·`.serena/` Git 제외.
 - 검증: `tsc` 0오류·`next lint` 0건·`next build` 라우트 9개 생성·백엔드 21건 통과. `next start`(3101)에서 `/`·`/login`·`/eval-2026`·`/profile`·`/iep`·`/monitoring`·`/meeting`·`/status`·`/flowchart` 전부 HTTP 200 확인. 운영 시트 쓰기 0건, push는 승인 대기.
+
+### 2026-11-29 모니터링 추이 차트 마무리 및 프로덕션 최종 배포 (`https://ges-iep.vercel.app/`)
+- 구현·배포: `MonitoringDoc`에 화면용 달성률·촉진 수준 추이 차트(`MonitoringTrendChart`, Recharts)를 연결해 커밋(`903d687`)하고, 운영 홈 개편·문서 5종·현황판·흐름도를 포함해 `ges-iep` 프로덕션(`https://ges-iep.vercel.app/`)에 배포·별칭 연결 완료.
+- 검증: 백엔드 21건 테스트·`tsc`·`next lint`·`next build` 전부 통과. 운영 URL에서 프런트 9개 라우트(`/`, `/login`, `/eval-2026`, `/profile`, `/iep`, `/monitoring`, `/meeting`, `/status`, `/flowchart`) HTTP 200, 공개 계정 목록(`/api/v1/auth/accounts`) HTTP 200(91건, `id`·`tab`만 반환), 보호 API 6종(`/auth/me`, `/overview`, `/student-profiles`, `/iep/plans`, `/monitoring/trials`, `/meetings`) 비로그인 HTTP 401 확인.
+- 유지·대기: 운영 시트 쓰기 0건, PBSTeam 저장소 무변경.
