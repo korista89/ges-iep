@@ -103,3 +103,8 @@
 - 구현·배포: `MonitoringDoc`에 화면용 달성률·촉진 수준 추이 차트(`MonitoringTrendChart`, Recharts)를 연결해 커밋(`903d687`)하고, 운영 홈 개편·문서 5종·현황판·흐름도를 포함해 `ges-iep` 프로덕션(`https://ges-iep.vercel.app/`)에 배포·별칭 연결 완료.
 - 검증: 백엔드 21건 테스트·`tsc`·`next lint`·`next build` 전부 통과. 운영 URL에서 프런트 9개 라우트(`/`, `/login`, `/eval-2026`, `/profile`, `/iep`, `/monitoring`, `/meeting`, `/status`, `/flowchart`) HTTP 200, 공개 계정 목록(`/api/v1/auth/accounts`) HTTP 200(91건, `id`·`tab`만 반환), 보호 API 6종(`/auth/me`, `/overview`, `/student-profiles`, `/iep/plans`, `/monitoring/trials`, `/meetings`) 비로그인 HTTP 401 확인.
 - 유지·대기: 운영 시트 쓰기 0건, PBSTeam 저장소 무변경.
+
+### 2026-11-29 2026 IEP 평가 도우미(`/eval-2026`) 4단계 AI 워크플로우 개편 및 프로덕션 배포
+- 구현: 1단계 학생 특성(학습·생활·건강면 붙여넣기 또는 경은학교 8영역 학생 유형 체크리스트) → 2단계 2학기 계획(과목·핵심지도역량·현행수준·목표 필수) → 3단계 AI 관찰 근거 예시(8-10월 30개 + 11-2월 30개) 선택·수정 → 4단계 경은학교 결재 스타일 AI 평가 초안(11-2월·2학기 평가) 생성 및 반영 흐름을 구현(`b0b742b`).
+- 검증: 백엔드 22건 테스트·`tsc`·`next lint`·`next build` 전부 통과. `https://ges-iep.vercel.app/eval-2026` 프로덕션 배포 후 `/eval-2026` HTTP 200, 신규 AI API 2종 비로그인 HTTP 401 확인.
+- 유지·대기: 기존 22열 `2026평가` 시트 호환 유지, 운영 시트 쓰기 0건, PBSTeam 저장소 무변경.
