@@ -88,3 +88,8 @@
 - 구현: `협의록` 시트 저장·조회 API(`/api/v1/meetings`)와 `MeetingDoc`을 공통 양식(`GuideBanner`·`RoleLegend`·`StageNotice`·`TimelineRows`·`HintArea`·`NaRow`·`PrintPreview`)으로 연결함(참석자 실명 대신 역할 체크·서명란 포함).
 - 검증: 백엔드 20개 테스트, `next lint`, 프로덕션 빌드 통과. Chrome에서 가짜 학생코드 3명(`9001` 구어 문장 / `9002` 낱말·포인팅 / `9003` AAC·몸짓) 입력·저장·A4 미리보기 각 1쪽·콘솔 오류 0건 확인.
 - 다음: 사용자 요청에 따라 `https://ges-iep.vercel.app/` 프로덕션 배포 및 운영 접속 검증을 진행함(운영 시트 쓰기 없음).
+
+### 2026-11-29 프로덕션 배포 및 운영 접속 검증 (`https://ges-iep.vercel.app/`)
+- 배포: `backend/app/main.py`에 Vercel 루트 실행용 `sys.path` 보강(`c0cb051`)을 반영해 `ges-iep` 프로덕션(`dpl_HiA5dVxrhUW5MbQKvAoDu6unCUzR`)에 배포·별칭(`https://ges-iep.vercel.app`) 연결 완료.
+- 검증: 운영 엔드포인트(`/`, `/login`, `/api/v1/auth/accounts` 200 · 보호 API `/auth/me`, `/student-profiles`, `/iep/plans`, `/monitoring/trials`, `/meetings` 비로그인 401)와 Chrome 비로그인 `/login` 이동·계정 탭 3종·콘솔 오류 0건 확인.
+- 유지·대기: 운영 시트 쓰기 0건, PBSTeam 저장소 무변경, Git 원격 push는 승인 대기.
