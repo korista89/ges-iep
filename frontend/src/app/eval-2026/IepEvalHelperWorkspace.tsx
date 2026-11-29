@@ -296,7 +296,7 @@ export default function IepEvalHelperWorkspace({
   useEffect(() => {
     if (!classroom) return
     setGradeLabel(inferGradeFromClass(classroom))
-    apiRequest<{ students?: string[] }>(`roster?classroom=${encodeURIComponent(classroom)}`)
+    apiRequest<{ students?: string[] }>(`class-workspace?classroom=${encodeURIComponent(classroom)}`)
       .then(res => {
         const list = res.students || []
         setStudents(list)
