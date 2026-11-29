@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react'
 import { apiRequest } from '../lib/api'
 import type { Eval2026Session } from './Eval2026Doc'
 import type { IepPlanRecord } from './IepDoc'
+import MonitoringTrendChart from './MonitoringTrendChart'
 import {
   docTableStyle,
   docTitleStyle,
@@ -474,6 +475,14 @@ export default function MonitoringDoc({
               </details>
             )}
           </section>
+
+          <MonitoringTrendChart
+            rows={record.rows}
+            criterionPct={record.criterion_pct}
+            domain={record.domain}
+            period={record.period}
+            code={record.code}
+          />
 
           <div style={sheetBox} data-doc-sheet="monitoring">
             <GuideBanner
