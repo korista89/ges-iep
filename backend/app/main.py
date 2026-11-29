@@ -28,12 +28,15 @@ from app.services.iep_docs import (
     IEP_HEADERS,
     IEP_PERIOD_HEADERS,
     IEP_PERIODS_BY_SEMESTER,
+    MEETING_HEADERS,
     STUDENT_PROFILE_HEADERS,
     TRIAL_HEADERS,
     read_iep_plans,
+    read_meetings,
     read_student_profiles,
     read_trial_records,
     save_iep_plan,
+    save_meeting,
     save_student_profile,
     save_trial_record,
     summarize_trials_for_draft,
@@ -617,3 +620,48 @@ def upsert_monitoring_trials(item: TrialRecordInput, user=Depends(current_user))
     require_enrolled(item.classroom, [item.code])
     ws = worksheet("시행기록", TRIAL_HEADERS)
     return save_trial_record(ws, item.model_dump(), account_tag(user["id"]))
+
+
+class MeetingInput(BaseModel):
+    year: str = Field(default="2027", pattern=r"^[0-9]{4}$")
+    semester: Literal["1", "2"]
+    classroom: str
+    code: str = Field(pattern=r"^[0-9]{4}$")
+    meeting_type: Literal["학기 초 수립 협의", "학기 말 평가 협의", "수시 협의"]
+    meeting_date: str = ""
+    participants: list[str] = Field(default_factory=list, max_length=12)
+    timeline: str = ""
+    agenda: str = ""
+    subject_opinion: str = ""
+    guardian_opinion: str = ""
+    decision: str = ""
+    head_review: str = ""
+
+    @model_validator(mode="after")
+    def check_text(self):
+        for key in ("classroom", "meeting_date", "timeline", "agenda", "subject_opinion", "guardian_opinion", "decision", "head_review"):
+            setattr(self, key, validate_clean_text(getattr(self, key)))
+        if not self.classroom:
+            raise ValueError("학급을 선택하세요.")
+        if self.meeting_date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", self.meeting_date):
+            raise ValueError("협의일 형식을 확인하세요.")
+        self.participants = [validate_clean_text(role, 40) for role in self.participants if role.strip()]
+        return self
+
+
+@app.get("/api/v1/meetings")
+def list_meetings(classroom: str, year: str = "2027", user=Depends(current_user)):
+    require_class(classroom, user)
+    try:
+        rows = open_main_sheet(client()).worksheet("협의록").get_all_values()
+    except gspread.WorksheetNotFound:
+        return []
+    return read_meetings(rows, classroom, year)
+
+
+@app.post("/api/v1/meetings")
+def upsert_meeting(item: MeetingInput, user=Depends(current_user)):
+    require_class(item.classroom, user, "write")
+    require_enrolled(item.classroom, [item.code])
+    ws = worksheet("협의록", MEETING_HEADERS)
+    return save_meeting(ws, item.model_dump(), account_tag(user["id"]))

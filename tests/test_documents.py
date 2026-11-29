@@ -198,3 +198,32 @@ class DocumentsTest(unittest.TestCase):
         self.assertIn("10회 중 9회", body["choices"]["3-4월"][0])
         self.assertIn("AAC", body["choices"]["3-4월"][0])
         self.assertEqual(len(body["choices"]["semester_eval"]), 2)
+
+
+    def test_meeting_minutes_save_read_and_privacy(self):
+        self.login()
+        payload = {
+            "year": "2027",
+            "semester": "1",
+            "classroom": "고1-1",
+            "code": "9002",
+            "meeting_type": "학기 초 수립 협의",
+            "meeting_date": "2027-03-10",
+            "participants": ["담임교사", "교과·순회교사", "보호자"],
+            "timeline": "2027-03-10 학생 현행수준과 5영역 목표를 공유함.",
+            "agenda": "의사소통과 자립생활 영역에서 사진 선택판과 시각 절차표를 함께 쓰기로 협의함.",
+            "subject_opinion": "해당 없음",
+            "guardian_opinion": "가정에서도 같은 그림 카드를 사용하기로 희망함.",
+            "decision": "담임과 교과교사가 동일한 제스처·시각 촉구를 적용하고 4월 말 점검함.",
+            "head_review": "해당 없음",
+        }
+        res = self.browser.post("/api/v1/meetings", json=payload)
+        self.assertEqual(res.status_code, 200, res.text)
+        listed = self.browser.get("/api/v1/meetings", params={"classroom": "고1-1", "year": "2027"})
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(len(listed.json()), 1)
+        self.assertEqual(listed.json()[0]["participants"], ["담임교사", "교과·순회교사", "보호자"])
+
+        # 실명 포함 거부
+        bad = {**payload, "agenda": "김철수 교사 의견으로 계획을 확정함."}
+        self.assertEqual(self.browser.post("/api/v1/meetings", json=bad).status_code, 422)

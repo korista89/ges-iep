@@ -83,3 +83,8 @@
 - 구현: `시행기록` 시트 저장·조회 API(`/api/v1/monitoring/trials`)와 `MonitoringDoc`을 공통 양식(`GuideBanner`·`RoleLegend`·`StageNotice`·`TrialRows`·`NaRow`·`PrintPreview`)으로 연결하고, 저장된 시행기록이 IEP 평가 초안 근거로 이어지게 구성함.
 - 검증: 백엔드 19개 테스트, `next lint`, 프로덕션 빌드 통과. Chrome에서 가짜 학생코드 3명(`9001` 구어/달성 · `9002` 포인팅/진행중 · `9003` AAC/촉진수정필요) 입력·자동 달성률/성취상태·저장·A4 미리보기 각 1쪽·콘솔 오류 0건 확인.
 - 다음: 개별화교육지원팀 협의록을 같은 양식 컴포넌트로 추가하고 전체 통합 점검을 진행함. push·배포·운영 시트 쓰기는 승인 대기.
+
+### 2026-11-29 문서 양식 통일 — 개별화교육지원팀 협의록
+- 구현: `협의록` 시트 저장·조회 API(`/api/v1/meetings`)와 `MeetingDoc`을 공통 양식(`GuideBanner`·`RoleLegend`·`StageNotice`·`TimelineRows`·`HintArea`·`NaRow`·`PrintPreview`)으로 연결함(참석자 실명 대신 역할 체크·서명란 포함).
+- 검증: 백엔드 20개 테스트, `next lint`, 프로덕션 빌드 통과. Chrome에서 가짜 학생코드 3명(`9001` 구어 문장 / `9002` 낱말·포인팅 / `9003` AAC·몸짓) 입력·저장·A4 미리보기 각 1쪽·콘솔 오류 0건 확인.
+- 다음: 사용자 요청에 따라 `https://ges-iep.vercel.app/` 프로덕션 배포 및 운영 접속 검증을 진행함(운영 시트 쓰기 없음).

@@ -3,17 +3,19 @@
 import { useEffect, useState } from 'react'
 import Eval2026Doc, { type Eval2026Session } from './components/Eval2026Doc'
 import IepDoc from './components/IepDoc'
+import MeetingDoc from './components/MeetingDoc'
 import MonitoringDoc from './components/MonitoringDoc'
 import StudentProfileDoc from './components/StudentProfileDoc'
 import { apiRequest } from './lib/api'
 
-type DocTab = 'eval2026' | 'profile' | 'iep' | 'monitoring'
+type DocTab = 'eval2026' | 'profile' | 'iep' | 'monitoring' | 'meeting'
 
 const DOC_TABS: readonly { id: DocTab; label: string }[] = [
   { id: 'eval2026', label: '2026 평가 도우미' },
   { id: 'profile', label: '학생 특성 요약' },
   { id: 'iep', label: 'IEP 작성 (5영역·12단계)' },
   { id: 'monitoring', label: '모니터링 시행기록' },
+  { id: 'meeting', label: '개별화교육지원팀 협의록' },
 ]
 
 export default function Home() {
@@ -85,6 +87,7 @@ export default function Home() {
             {tab === 'profile' && <StudentProfileDoc session={session} classroom={classroom} onClassroomChange={setClassroom} />}
             {tab === 'iep' && <IepDoc session={session} classroom={classroom} onClassroomChange={setClassroom} />}
             {tab === 'monitoring' && <MonitoringDoc session={session} classroom={classroom} onClassroomChange={setClassroom} />}
+            {tab === 'meeting' && <MeetingDoc session={session} classroom={classroom} onClassroomChange={setClassroom} />}
           </>
         )}
       </main>

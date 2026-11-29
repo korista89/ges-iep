@@ -26,6 +26,10 @@ TRIAL_HEADERS = [
     "학년도", "학기", "학급", "학생코드", "영역", "기간",
     "목표준거", "시행JSON", "조정메모", "저장일시", "작성자HMAC",
 ]
+MEETING_HEADERS = [
+    "학년도", "학기", "학급", "학생코드", "협의구분", "협의일", "참석역할",
+    "내용JSON", "저장일시", "작성자HMAC",
+]
 
 
 def read_student_profiles(rows: list[list[str]], classroom: str, year: str) -> list[dict[str, Any]]:
@@ -303,6 +307,72 @@ def save_trial_record(ws, record: dict[str, Any], actor: str) -> dict[str, Any]:
             str(record["criterion_pct"]),
             json.dumps(record["rows"], ensure_ascii=False),
             record["adjustment_note"],
+            timestamp,
+            actor,
+        ],
+        value_input_option="RAW",
+    )
+    return {**record, "saved_at": timestamp}
+
+
+def read_meetings(rows: list[list[str]], classroom: str, year: str) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    if rows[0] != MEETING_HEADERS:
+        raise HTTPException(503, "협의록 시트 머리글을 확인하세요.")
+    latest: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
+    for row in rows[1:]:
+        if len(row) < 8:
+            continue
+        r_year, r_sem, r_class, r_code, r_type, r_date, r_roles, raw_json = row[:8]
+        if r_class != classroom or (year and r_year != year):
+            continue
+        try:
+            payload = json.loads(raw_json) if raw_json else {}
+            if not isinstance(payload, dict):
+                payload = {}
+        except json.JSONDecodeError:
+            payload = {}
+        roles = [x.strip() for x in r_roles.split(",") if x.strip()]
+        latest[(r_year, r_sem, r_class, r_code, r_type)] = {
+            "year": r_year,
+            "semester": r_sem,
+            "classroom": r_class,
+            "code": r_code,
+            "meeting_type": r_type,
+            "meeting_date": r_date,
+            "participants": roles,
+            "timeline": str(payload.get("timeline", "")),
+            "agenda": str(payload.get("agenda", "")),
+            "subject_opinion": str(payload.get("subject_opinion", "")),
+            "guardian_opinion": str(payload.get("guardian_opinion", "")),
+            "decision": str(payload.get("decision", "")),
+            "head_review": str(payload.get("head_review", "")),
+            "saved_at": row[8] if len(row) > 8 else "",
+        }
+    return sorted(latest.values(), key=lambda x: (x["code"], x["semester"], x["meeting_type"]))
+
+
+def save_meeting(ws, record: dict[str, Any], actor: str) -> dict[str, Any]:
+    timestamp = now_kst().isoformat()
+    payload = {
+        "timeline": record["timeline"],
+        "agenda": record["agenda"],
+        "subject_opinion": record["subject_opinion"],
+        "guardian_opinion": record["guardian_opinion"],
+        "decision": record["decision"],
+        "head_review": record["head_review"],
+    }
+    ws.append_row(
+        [
+            record["year"],
+            record["semester"],
+            record["classroom"],
+            record["code"],
+            record["meeting_type"],
+            record["meeting_date"],
+            ", ".join(record["participants"]),
+            json.dumps(payload, ensure_ascii=False),
             timestamp,
             actor,
         ],
