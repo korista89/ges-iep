@@ -245,13 +245,16 @@ export default function IepEvalHelperWorkspace({
   const [savingProfile, setSavingProfile] = useState(false)
   const [importingChecklist, setImportingChecklist] = useState(false)
 
-  // 연계 과목 + 평가 역량 선택
-  const [selectedSubjects, setSelectedSubjects] = useState<string[]>(['과학'])
-  const [selectedCompetencies, setSelectedCompetencies] = useState<string[]>(['지식정보처리역량'])
+  // 연계 과목 ↔ 평가 역량 1:1 매칭 쌍
+  const [selectedPairs, setSelectedPairs] = useState<{ subject: string; competency: string }[]>([
+    { subject: '과학', competency: '지식정보처리역량' },
+  ])
 
   // 2페이지: 관찰 근거 + 11-2월/2학기 평가
-  const [activeSubject, setActiveSubject] = useState('과학')
-  const [activeCompetency, setActiveCompetency] = useState('지식정보처리역량')
+  const [activePairIdx, setActivePairIdx] = useState(0)
+  const activePair = selectedPairs[activePairIdx] || selectedPairs[0] || { subject: '과학', competency: '지식정보처리역량' }
+  const activeSubject = activePair.subject
+  const activeCompetency = activePair.competency
   const [observations, setObservations] = useState<ObservationItem[]>([])
   const [obsPeriod, setObsPeriod] = useState<'11-2월' | '8-10월'>('11-2월')
   const [obsDate, setObsDate] = useState('2026-11-30')
@@ -372,10 +375,21 @@ export default function IepEvalHelperWorkspace({
             Array.isArray(p.selected_competencies) && p.selected_competencies.length > 0
               ? (p.selected_competencies as string[])
               : ['지식정보처리역량']
-          setSelectedSubjects(subs)
-          setSelectedCompetencies(comps)
-          setActiveSubject(subs[0])
-          setActiveCompetency(comps[0])
+          const usedSub = new Set<string>()
+          const usedComp = new Set<string>()
+          const loadedPairs: { subject: string; competency: string }[] = []
+          const len = Math.min(subs.length, comps.length)
+          for (let i = 0; i < len; i++) {
+            const s = subs[i]
+            const c = comps[i] === '협력적의사소통역량' ? '협력적소통역량' : comps[i]
+            if (s && c && !usedSub.has(s) && !usedComp.has(c)) {
+              usedSub.add(s)
+              usedComp.add(c)
+              loadedPairs.push({ subject: s, competency: c })
+            }
+          }
+          setSelectedPairs(loadedPairs.length > 0 ? loadedPairs : [{ subject: '과학', competency: '지식정보처리역량' }])
+          setActivePairIdx(0)
         }
         setObservations(obsRes.observations || [])
         const draftMap: Record<string, string> = {}
@@ -557,8 +571,8 @@ export default function IepEvalHelperWorkspace({
         plan_period_11_2: planPeriod11_2,
         checklist,
         checklist_notes: checklistNotes,
-        selected_subjects: selectedSubjects,
-        selected_competencies: selectedCompetencies,
+        selected_subjects: selectedPairs.map(p => p.subject),
+        selected_competencies: selectedPairs.map(p => p.competency),
       })
       if (target === 'ref') {
         setRefSaved(true)
@@ -581,17 +595,36 @@ export default function IepEvalHelperWorkspace({
       showToast('1단계에서 학급과 4자리 학생코드를 먼저 선택해 주세요.')
       return
     }
-    if (selectedSubjects.length === 0) {
-      showToast('연계 과목을 1개 이상 선택해 주세요.')
+    if (selectedPairs.length === 0) {
+      showToast('연계 과목과 평가 역량 1:1 매칭을 1개 이상 추가해 주세요.')
       return
     }
-    if (selectedCompetencies.length === 0) {
-      showToast('평가 역량을 1개 이상 선택해 주세요.')
-      return
-    }
-    if (!selectedSubjects.includes(activeSubject)) setActiveSubject(selectedSubjects[0])
-    if (!selectedCompetencies.includes(activeCompetency)) setActiveCompetency(selectedCompetencies[0])
+    if (activePairIdx >= selectedPairs.length) setActivePairIdx(0)
     setStepPage(2)
+  }
+
+  const handleAddPair = () => {
+    const usedSubs = new Set(selectedPairs.map(p => p.subject))
+    const usedComps = new Set(selectedPairs.map(p => p.competency))
+    const nextSub = allSubjects.find(s => !usedSubs.has(s))
+    const nextComp = allCompetencies.find(c => !usedComps.has(c))
+    if (!nextSub || !nextComp) {
+      showToast('더 이상 1:1로 매칭할 수 있는 남은 과목 또는 평가 역량이 없습니다.')
+      return
+    }
+    setSelectedPairs(prev => [...prev, { subject: nextSub, competency: nextComp }])
+  }
+
+  const handleUpdatePair = (idx: number, field: 'subject' | 'competency', value: string) => {
+    setSelectedPairs(prev => prev.map((p, i) => (i === idx ? { ...p, [field]: value } : p)))
+  }
+
+  const handleRemovePair = (idx: number) => {
+    setSelectedPairs(prev => {
+      const next = prev.filter((_, i) => i !== idx)
+      if (activePairIdx >= next.length) setActivePairIdx(Math.max(0, next.length - 1))
+      return next
+    })
   }
 
   // 현재 [과목][역량] 관찰 근거 필터링
@@ -1412,121 +1445,132 @@ export default function IepEvalHelperWorkspace({
             )}
           </section>
 
-          {/* 연계 과목 + 평가 역량 선택 + 다음 페이지 이동 (교과 평가 도우미 동일 규격) */}
+          {/* 연계 과목 ↔ 평가 역량 1:1 매칭 + 다음 페이지 이동 */}
           <section className="card" style={{ padding: 16 }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-                  <h2 style={{ fontSize: '0.96rem', fontWeight: 800, margin: 0 }}>
-                    연계 과목 선택 ({selectedSubjects.length}/{allSubjects.length})
-                    <HelpTip text="IEP 평가를 작성할 연계 과목을 1개 이상 선택하세요." />
-                  </h2>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedSubjects([...allSubjects])}
-                      style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.78rem', cursor: 'pointer' }}
-                    >
-                      전체 선택
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedSubjects([])}
-                      style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.78rem', cursor: 'pointer' }}
-                    >
-                      전체 해제
-                    </button>
-                  </div>
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  {allSubjects.map(subj => {
-                    const checked = selectedSubjects.includes(subj)
-                    return (
-                      <label
-                        key={subj}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '6px 12px',
-                          borderRadius: 8,
-                          border: checked ? '2px solid #2563eb' : '1px solid #cbd5e1',
-                          background: checked ? '#eff6ff' : '#fff',
-                          fontWeight: checked ? 700 : 500,
-                          fontSize: '0.85rem',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setSelectedSubjects(prev => (prev.includes(subj) ? prev.filter(x => x !== subj) : [...prev, subj]))
-                          }
-                        />
-                        {subj}
-                      </label>
-                    )
-                  })}
-                </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <h2 style={{ fontSize: '0.96rem', fontWeight: 800, margin: 0 }}>
+                  연계 과목 · 평가 역량 1:1 매칭 ({selectedPairs.length}쌍)
+                  <HelpTip text="연계 과목과 평가 역량은 1:1로만 매칭됩니다. 이미 선택한 과목이나 역량은 다른 쌍에서 중복 선택할 수 없습니다." />
+                </h2>
+                <button
+                  type="button"
+                  onClick={handleAddPair}
+                  disabled={selectedPairs.length >= Math.min(allSubjects.length, allCompetencies.length)}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: 8,
+                    border: '1px solid #2563eb',
+                    background: '#eff6ff',
+                    color: '#1d4ed8',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: selectedPairs.length >= Math.min(allSubjects.length, allCompetencies.length) ? 'not-allowed' : 'pointer',
+                    opacity: selectedPairs.length >= Math.min(allSubjects.length, allCompetencies.length) ? 0.5 : 1,
+                  }}
+                >
+                  + 과목·역량 쌍 추가
+                </button>
               </div>
 
-              <div>
-                <h2 style={{ fontSize: '0.96rem', fontWeight: 800, marginBottom: 10 }}>
-                  평가 역량 선택 ({selectedCompetencies.length}/{allCompetencies.length})
-                  <HelpTip text="IEP 평가에 반영할 핵심 역량을 1개 이상 선택하세요." />
-                </h2>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  {allCompetencies.map(comp => {
-                    const checked = selectedCompetencies.includes(comp)
-                    return (
-                      <label
-                        key={comp}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {selectedPairs.map((pair, idx) => {
+                  const otherSubs = new Set(selectedPairs.filter((_, i) => i !== idx).map(p => p.subject))
+                  const otherComps = new Set(selectedPairs.filter((_, i) => i !== idx).map(p => p.competency))
+                  return (
+                    <div
+                      key={idx}
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        border: '1px solid #cbd5e1',
+                        background: '#f8fafc',
+                      }}
+                    >
+                      <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#475569', minWidth: 24 }}>#{idx + 1}</span>
+                      <select
+                        value={pair.subject}
+                        onChange={e => handleUpdatePair(idx, 'subject', e.target.value)}
                         style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '6px 12px',
+                          flex: '1 1 180px',
+                          padding: '7px 10px',
                           borderRadius: 8,
-                          border: checked ? '2px solid #059669' : '1px solid #cbd5e1',
-                          background: checked ? '#ecfdf5' : '#fff',
-                          fontWeight: checked ? 700 : 500,
-                          fontSize: '0.85rem',
-                          cursor: 'pointer',
+                          border: '1px solid #93c5fd',
+                          background: '#fff',
+                          fontWeight: 700,
+                          fontSize: '0.86rem',
                         }}
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setSelectedCompetencies(prev => (prev.includes(comp) ? prev.filter(x => x !== comp) : [...prev, comp]))
-                          }
-                        />
-                        {comp}
-                      </label>
-                    )
-                  })}
-                </div>
+                        {allSubjects.map(subj => (
+                          <option key={subj} value={subj} disabled={otherSubs.has(subj)}>
+                            {subj}{otherSubs.has(subj) ? ' (매칭됨)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <span style={{ fontWeight: 800, color: '#64748b' }}>↔</span>
+                      <select
+                        value={pair.competency}
+                        onChange={e => handleUpdatePair(idx, 'competency', e.target.value)}
+                        style={{
+                          flex: '1 1 200px',
+                          padding: '7px 10px',
+                          borderRadius: 8,
+                          border: '1px solid #6ee7b7',
+                          background: '#fff',
+                          fontWeight: 700,
+                          fontSize: '0.86rem',
+                        }}
+                      >
+                        {allCompetencies.map(comp => (
+                          <option key={comp} value={comp} disabled={otherComps.has(comp)}>
+                            {comp}{otherComps.has(comp) ? ' (매칭됨)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePair(idx)}
+                        disabled={selectedPairs.length <= 1}
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: 6,
+                          border: '1px solid #fecaca',
+                          background: '#fef2f2',
+                          color: selectedPairs.length <= 1 ? '#cbd5e1' : '#b91c1c',
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          cursor: selectedPairs.length <= 1 ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        삭제
+                      </button>
+                    </div>
+                  )
+                })}
               </div>
 
               <div style={{ marginTop: 4, display: 'flex', justifyContent: 'flex-end' }}>
                 <button
                   type="button"
                   onClick={handleGoPage2}
-                  disabled={!classroom || !/^\d{4}$/.test(studentCode) || selectedSubjects.length === 0 || selectedCompetencies.length === 0}
+                  disabled={!classroom || !/^\d{4}$/.test(studentCode) || selectedPairs.length === 0}
                   style={{
                     padding: '10px 22px',
                     borderRadius: 10,
                     border: 'none',
                     background:
-                      classroom && /^\d{4}$/.test(studentCode) && selectedSubjects.length > 0 && selectedCompetencies.length > 0
+                      classroom && /^\d{4}$/.test(studentCode) && selectedPairs.length > 0
                         ? '#2563eb'
                         : '#94a3b8',
                     color: '#fff',
                     fontWeight: 800,
                     fontSize: '0.92rem',
                     cursor:
-                      classroom && /^\d{4}$/.test(studentCode) && selectedSubjects.length > 0 && selectedCompetencies.length > 0
+                      classroom && /^\d{4}$/.test(studentCode) && selectedPairs.length > 0
                         ? 'pointer'
                         : 'not-allowed',
                   }}
@@ -1567,16 +1611,16 @@ export default function IepEvalHelperWorkspace({
             </button>
           </div>
 
-          {/* 과목 탭 */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, borderBottom: '1px solid #e2e8f0', paddingBottom: 10, marginBottom: 10 }}>
-            {selectedSubjects.map(subj => {
-              const cnt = observations.filter(o => o.subject === subj).length
-              const isAct = subj === activeSubject
+          {/* 1:1 매칭 과목·역량 탭 */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, borderBottom: '1px solid #e2e8f0', paddingBottom: 10, marginBottom: 14 }}>
+            {selectedPairs.map((pair, idx) => {
+              const cnt = observations.filter(o => o.subject === pair.subject && o.competency === pair.competency).length
+              const isAct = idx === activePairIdx
               return (
                 <button
-                  key={subj}
+                  key={`${pair.subject}::${pair.competency}`}
                   type="button"
-                  onClick={() => setActiveSubject(subj)}
+                  onClick={() => setActivePairIdx(idx)}
                   style={{
                     padding: '7px 14px',
                     borderRadius: 8,
@@ -1588,33 +1632,7 @@ export default function IepEvalHelperWorkspace({
                     cursor: 'pointer',
                   }}
                 >
-                  {subj} ({cnt})
-                </button>
-              )
-            })}
-          </div>
-
-          {/* 역량 탭 */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
-            {selectedCompetencies.map(comp => {
-              const isAct = comp === activeCompetency
-              return (
-                <button
-                  key={comp}
-                  type="button"
-                  onClick={() => setActiveCompetency(comp)}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: 8,
-                    border: isAct ? '2px solid #059669' : '1px solid #cbd5e1',
-                    background: isAct ? '#059669' : '#fff',
-                    color: isAct ? '#fff' : '#1e293b',
-                    fontWeight: 700,
-                    fontSize: '0.83rem',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {comp}
+                  [{pair.subject} · {shortComp(pair.competency)}] ({cnt})
                 </button>
               )
             })}
