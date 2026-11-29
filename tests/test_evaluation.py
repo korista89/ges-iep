@@ -77,7 +77,7 @@ class EvaluationTest(unittest.TestCase):
             ACCOUNTS_SHEET_URL="https://docs.google.com/spreadsheets/d/accounts-test/edit",
             AUTH_SECRET="x" * 48, ENVIRONMENT="development",
         )
-        env = patch.dict(os.environ, {"IEP_AI_MODE": "mock", "IEP_PILOT_GRANTS_JSON": "", "GEMINI_API_KEY": ""})
+        env = patch.dict(os.environ, {"IEP_AI_MODE": "mock", "IEP_ACCESS_MODE": "pilot", "IEP_PILOT_GRANTS_JSON": "", "GEMINI_API_KEY": ""})
         connection = patch.object(main, "get_sheets_client", return_value=self)
         for active in (config, env, connection):
             active.start()
@@ -215,6 +215,31 @@ class EvaluationTest(unittest.TestCase):
         self.users.worksheet("Users").rows[1][4] = " false "
         self.assertEqual(self.browser.get("/api/v1/auth/me").status_code, 401)
         self.assertEqual(len(self.users.worksheet("Users").rows), 4)
+
+    @patch.dict(os.environ, {"IEP_ACCESS_MODE": "school"})
+    def test_school_roster_and_evaluation_scope(self):
+        self.book.tabs["학급학생"] = Sheet(["학급", "학생코드"], ["고1-1", "9001"], ["고1-2", "9002"])
+        url = "/api/v1/class-workspace"
+        home, other = {"classroom": "고1-1"}, {"classroom": "고1-2"}
+        self.assertEqual(self.browser.get(url, params=home).status_code, 401)
+        self.assertEqual(self.login().json()["access"]["write"], ["고1-1"])
+        self.assertEqual(self.browser.get(url, params=home).json(), {"students": ["9001"], "evaluations": []})
+        self.assertEqual(self.browser.get(url, params=other).status_code, 403)
+        self.assertEqual(self.browser.post("/api/v1/classes/students/sync-pbst").status_code, 403)
+        self.assertEqual(self.save(self.row(code="9001"), self.row(code="9002")).status_code, 422)
+        self.assertEqual(self.records(), [])
+        self.assertEqual(self.save(self.row(code="9001")).status_code, 200)
+        self.assertEqual(self.draft(self.row(code="9002")).status_code, 422)
+        self.assertTrue(self.login("admin-qa").json()["can_sync_roster"])
+        self.assertEqual(self.browser.get(url, params=other).json()["students"], ["9002"])
+        self.assertEqual(self.save(self.row()).status_code, 403)
+
+    @patch.dict(os.environ, {"IEP_ACCESS_MODE": "school"})
+    def test_school_scope_requires_assigned_classes_for_pbst_staff(self):
+        prof = main.profile({"ID": "fixture", "Role": "pbst_staff"})
+        self.assertEqual(main.permissions(prof)["read"], [])
+        prof = main.profile({"ID": "fixture", "Role": "teacher", "AssignedClasses": "340,440"})
+        self.assertEqual(main.permissions(prof)["write"], ["중순회", "고순회"])
 
     def test_save_retry_and_stale_revision(self):
         self.login()

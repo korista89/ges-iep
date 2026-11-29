@@ -19,8 +19,22 @@ class PilotGrant(BaseModel):
 GRANTS = TypeAdapter(dict[str, PilotGrant])
 
 
+def school_mode():
+    return os.getenv("IEP_ACCESS_MODE", "pilot").strip() == "school"
+
+
 def permissions(user):
     classes = classes_in_scope(user_scope(user))
+    if school_mode():
+        # PBST 업무 담당 지정만으로 전교 IEP 자료를 열지 않는다.
+        if user.get("group") == "PBST_STAFF" and not user.get("account_admin"):
+            classes = [c for c in classes if c in user.get("assigned", [])]
+        if user.get("role") not in {"admin", "superadmin", "division_head", "teacher", "afterschool"}:
+            classes = []
+        writable = classes
+        if user.get("account_admin") or user.get("role") == "division_head":
+            writable = [c for c in classes if c in user.get("assigned", [])]
+        return {"read": classes, "write": writable, "export": classes}
     raw = os.getenv("IEP_PILOT_GRANTS_JSON", "").strip()
     if not raw:
         if settings.ENVIRONMENT == "development":

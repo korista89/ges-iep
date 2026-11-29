@@ -15,12 +15,13 @@ from pydantic import BaseModel, Field, model_validator
 from app.adapters.sheets.client import get_sheets_client, open_main_sheet
 from app.adapters.sheets.resilience import SheetUnavailable, begin_request, end_request, invalidate_worksheet_lookups
 from app.api.scope import account_profile
-from app.api.pilot import permissions
+from app.api.pilot import permissions, school_mode
 from app.core import login_throttle
 from app.core.config import settings, sheet_id
 from app.core.security import create_access_token, decode_access_token, delete_session_cookie, set_session_cookie, verify_password_compat
 from app.core.time import now_kst, today_kst
 from app.services.evaluation_draft import ai_mode, draft_choices
+from app.services.roster import TITLE, read_roster, source_roster, store_roster
 from app.services.evaluation_store import read_history, save_batch
 
 
@@ -168,7 +169,8 @@ def check_expiration(row):
 
 def session_info(user):
     access = permissions(user)
-    return {"classes": access["read"], "access": access, "ai_mode": ai_mode()}
+    return {"classes": access["read"], "access": access, "ai_mode": ai_mode(),
+            "school_roster": school_mode(), "can_sync_roster": school_mode() and user["account_admin"]}
 
 
 @app.get("/api/v1/auth/accounts")
@@ -273,6 +275,36 @@ def evaluations(classroom: str, user=Depends(current_user)):
     return [item for key, item in records.items() if key[0] == classroom]
 
 
+def school_roster():
+    return read_roster(open_main_sheet(client()).worksheet(TITLE))
+
+
+def require_enrolled(classroom, codes):
+    if school_mode():
+        roster = school_roster()
+        if any(roster.get(code) != classroom for code in codes):
+            raise HTTPException(422, "선택한 학급의 재학생 코드를 확인하세요.")
+
+
+@app.get("/api/v1/class-workspace")
+def class_workspace(classroom: str, user=Depends(current_user)):
+    records = evaluations(classroom, user)
+    students = sorted(code for code, cls in school_roster().items() if cls == classroom) if school_mode() else []
+    return {"students": students, "evaluations": records}
+
+
+@app.post("/api/v1/classes/students/sync-pbst")
+def sync_students(user=Depends(current_user)):
+    if not school_mode() or not user["account_admin"]:
+        raise HTTPException(403, "학교 관리자만 재학생 명단을 동기화할 수 있습니다.")
+    settings.validate()
+    source = client(readonly=True).open_by_key(sheet_id(settings.ACCOUNTS_SHEET_URL))
+    roster = source_roster(source)
+    store_roster(open_main_sheet(client()), roster)
+    audit("재학생 코드 동기화", user["id"])
+    return {"students": len(roster), "classes": len(set(roster.values()))}
+
+
 @app.post("/api/v1/evaluations")
 def save(
     items: list[Evaluation],
@@ -286,6 +318,7 @@ def save(
     classroom = items[0].classroom
     if any(item.classroom != classroom for item in items):
         raise HTTPException(400, "한 학급씩 저장하세요.")
+    require_enrolled(classroom, [item.code for item in items])
     records = [item.model_dump() for item in items]
     ws = worksheet("2026평가", HEADERS, LEGACY_HEADERS)
     return save_batch(ws, records, request_id, account_tag(user["id"]), HEADERS, LEGACY_HEADERS, FIELDS)
@@ -294,6 +327,7 @@ def save(
 @app.post("/api/v1/evaluations/draft")
 def draft(item: Evaluation, reviewed: bool = False, user=Depends(current_user)):
     require_class(item.classroom, user, "write")
+    require_enrolled(item.classroom, [item.code])
     return draft_choices(item, reviewed)
 
 

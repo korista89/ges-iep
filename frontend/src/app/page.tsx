@@ -14,7 +14,7 @@ type Row = Record<string, string> & { classroom: string; code: string; subject: 
 type PendingRow = Pick<Row, 'code' | 'subject'> & { values: Record<string, string> }
 type Mode = 'off' | 'mock' | 'gemini'
 type Access = Record<'read' | 'write' | 'export', string[]>
-type Session = { classes: string[]; ai_mode: Mode; access: Access }
+type Session = { classes: string[]; ai_mode: Mode; access: Access; school_roster: boolean; can_sync_roster: boolean }
 const noAccess: Access = { read: [], write: [], export: [] }
 type Choices = { choices: Record<Result, string[]>; messages: Record<Result, string> }
 const modeLabels: Record<Mode, string> = { off: 'AI 꺼짐 · 직접 작성 가능', mock: 'Mock AI · 로컬 테스트', gemini: 'Gemini API · 외부 전송' }
@@ -39,6 +39,9 @@ export default function Home() {
   const [mode, setMode] = useState<Mode>('off')
   const [reviewed, setReviewed] = useState(false)
   const [row, setRow] = useState<Row>(blank(''))
+  const [schoolRoster, setSchoolRoster] = useState(false)
+  const [canSyncRoster, setCanSyncRoster] = useState(false)
+  const [students, setStudents] = useState<string[]>([])
   const [saved, setSaved] = useState<Row[]>([])
   const [choices, setChoices] = useState<Choices>()
   const [checked, setChecked] = useState<Record<string, string[]>>({})
@@ -62,6 +65,8 @@ export default function Home() {
     setClasses(data.classes)
     setMode(data.ai_mode)
     setAccess(data.access)
+    setSchoolRoster(data.school_roster)
+    setCanSyncRoster(data.can_sync_roster)
     setRow(blank(data.classes[0] || ''))
   }
 
@@ -78,8 +83,8 @@ export default function Home() {
   useEffect(() => {
     let active = true
     setLoadedClass('')
-    if (row.classroom) request<Row[]>('evaluations?classroom=' + encodeURIComponent(row.classroom))
-      .then(rows => { if (active) { setSaved(rows); setLoadedClass(row.classroom) } })
+    if (row.classroom) request<{ students: string[]; evaluations: Row[] }>('class-workspace?classroom=' + encodeURIComponent(row.classroom))
+      .then(rows => { if (active) { setSaved(rows.evaluations); setStudents(rows.students); setLoadedClass(row.classroom) } })
       .catch(err => { if (active) setError(err.message) })
     return () => { active = false }
   }, [row.classroom, reload])
@@ -155,6 +160,10 @@ export default function Home() {
       setError('1~100행의 학생코드와 과목을 확인하세요. 이름 열이나 추가 열은 지운 뒤 다시 붙여넣으세요.')
       return
     }
+    if (schoolRoster && cells.some(parts => !students.includes(parts[indices[0]]))) {
+      setError('현재 학급의 재학생 명단과 붙여넣은 학생코드를 확인하세요.')
+      return
+    }
     setPending(cells.map(parts => ({
       values: Object.fromEntries(importKeys.flatMap((key, i) => indices[i] < 0 || parts[indices[i]] === undefined
         ? [] : [[key, parts[indices[i]]]])),
@@ -202,7 +211,7 @@ export default function Home() {
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
         {classes === null ? <p>로그인 상태 확인 중</p> : classes.length === 0 ? <section>
-          <p>로그인했습니다. 현재 이 계정에 배정된 IEP 시범 학급이 없습니다.</p>
+          <p>로그인했습니다. 현재 이 계정에 배정된 IEP 학급이 없습니다. PBSTeam의 담당 학급을 확인해 주세요.</p>
           <button onClick={() => void run(async () => { await request('auth/logout', {}); window.location.replace('/login') })}>로그아웃</button>
         </section> : <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}>
           <button onClick={() => {
@@ -227,11 +236,20 @@ export default function Home() {
             </select></label>
             <h2>학급 작성 현황</h2>
             <button onClick={() => setReload(value => value + 1)}>목록 새로고침</button>
+            {canSyncRoster && <button onClick={() => void run(async () => {
+              const counts = await request<{ students: number; classes: number }>('classes/students/sync-pbst', {})
+              setNotice(`재학생 ${counts.students}명 · ${counts.classes}학급을 동기화했습니다.`)
+              setReload(value => value + 1)
+            })}>PBST 재학생 명단 동기화</button>}
+            {schoolRoster && loadedClass === row.classroom && <p>이 학급 재학생 {students.length}명</p>}
             <table><thead><tr><th>학생코드</th><th>과목·영역</th><th>11-2월</th><th>2학기</th></tr></thead>
               <tbody>{(loadedClass === row.classroom ? saved : []).map(item => <tr key={JSON.stringify([item.code, item.subject])}>
                 <td><button onClick={() => edit(item)}>{item.code}</button></td><td>{item.subject}</td>
                 <td>{item.period_eval ? '작성' : '빈 칸'}</td><td>{item.semester_eval ? '작성' : '빈 칸'}</td>
-              </tr>)}</tbody>
+              </tr>)}
+              {schoolRoster && loadedClass === row.classroom && students.filter(code => !saved.some(item => item.code === code)).map(code =>
+                <tr key={code}><td>{canWrite ? <button onClick={() => edit({ ...blank(row.classroom), code })}>{code}</button> : code}</td>
+                  <td>평가 미작성</td><td>빈 칸</td><td>빈 칸</td></tr>)}</tbody>
             </table>
             <button disabled={!canWrite} onClick={() => edit(blank(row.classroom))}>새 평가</button>
           </section>
@@ -239,7 +257,7 @@ export default function Home() {
             <h2>여러 명 붙여넣기</h2>
             <p>복사할 열 순서 — {names.join(' · ')}. 학생 이름 열을 먼저 지워 주세요.</p>
             <label>탭으로 구분한 계획<textarea value={paste} onChange={event => { setPaste(event.target.value); setPending([]) }} /></label>
-            <button onClick={parsePaste}>저장 전 확인</button>
+            <button disabled={loadedClass !== row.classroom} onClick={parsePaste}>저장 전 확인</button>
             {pending.length > 0 && <>
               <ul>{pending.map((item, index) => <li key={index}>{item.code} · {item.subject}</li>)}</ul>
               <button disabled={loadedClass !== row.classroom} onClick={() => void run(() => save(pending.map(item => {
@@ -251,7 +269,12 @@ export default function Home() {
           <section>
             <h2>2학기 계획과 11-2월 계획</h2>
             <div className="grid">
-              <label>학생코드<input inputMode="numeric" maxLength={4} readOnly={!canWrite || !!row.revision} value={row.code} onChange={event => update('code', event.target.value)} /></label>
+              <label>학생코드{schoolRoster ? <select value={row.code} disabled={!canWrite || !!row.revision || loadedClass !== row.classroom}
+                onChange={event => row.code ? edit({ ...blank(row.classroom), code: event.target.value }) : update('code', event.target.value)}>
+                <option value="">학생 선택</option>
+                {row.code && !students.includes(row.code) && <option>{row.code}</option>}
+                {(loadedClass === row.classroom ? students : []).map(code => <option key={code}>{code}</option>)}
+              </select> : <input inputMode="numeric" maxLength={4} readOnly={!canWrite || !!row.revision} value={row.code} onChange={event => update('code', event.target.value)} />}</label>
               <label>과목 또는 영역<input maxLength={60} readOnly={!canWrite || !!row.revision} value={row.subject} onChange={event => update('subject', event.target.value)} /></label>
               {plan.map(([key, label]) => <label key={key}>{label}<textarea readOnly={!canWrite} value={row[key]} onChange={event => update(key, event.target.value)} /></label>)}
             </div>
