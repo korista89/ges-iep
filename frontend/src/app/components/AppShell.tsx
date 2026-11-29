@@ -3,7 +3,6 @@
 import React, { useState } from 'react'
 import Link from 'next/link'
 import { useAuth } from './AuthProvider'
-import { SIBLING_APPS } from '../constants'
 
 interface AppShellProps {
   currentPage: string
@@ -40,32 +39,8 @@ export default function AppShell({ currentPage, title, subtitle, headerActions, 
 
   const navGroups: NavGroup[] = [
     {
-      groupTitle: '운영',
-      items: [
-        { href: '/', label: '운영 홈', key: 'home', icon: '🏠' },
-        { href: '/flowchart', label: 'IEP운영흐름도', key: 'flowchart', icon: '🗺️' },
-      ],
-    },
-    {
       groupTitle: '2026 즉시 사용',
-      items: [{ href: '/eval-2026', label: '2026 평가 도우미', key: 'eval-2026', icon: '📝' }],
-    },
-    {
-      groupTitle: 'IEP 5영역 · 12단계',
-      items: [
-        { href: '/profile', label: '⓪ 학생 특성 요약', key: 'profile', icon: '📇' },
-        { href: '/iep', label: '① IEP 작성 (5영역·12단계)', key: 'iep', icon: '📋' },
-        { href: '/monitoring', label: '② 모니터링 시행기록', key: 'monitoring', icon: '📈' },
-        { href: '/meeting', label: '③ 개별화교육지원팀 협의록', key: 'meeting', icon: '🤝' },
-      ],
-    },
-    {
-      groupTitle: '현황 · 형제 앱',
-      items: [
-        { href: '/status', label: '학급·학생 작성 현황판', key: 'status', icon: '📊' },
-        { href: SIBLING_APPS.pbst.url, label: '경은PBST ↗', key: 'pbst', icon: '🛡️', external: true },
-        { href: SIBLING_APPS.curriculum.url, label: '경은 교과·평가 ↗', key: 'cu', icon: '📚', external: true },
-      ],
+      items: [{ href: '/eval-2026', label: '11-2월/2학기 IEP 평가 도우미', key: 'eval-2026', icon: '📝' }],
     },
   ]
 
@@ -84,7 +59,7 @@ export default function AppShell({ currentPage, title, subtitle, headerActions, 
             justifyContent: 'space-between',
           }}
         >
-          <Link href="/" style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#fff', fontWeight: 800, fontSize: '1.05rem' }}>
+          <Link href="/eval-2026" style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#fff', fontWeight: 800, fontSize: '1.05rem' }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/logo/school-logo.png"
