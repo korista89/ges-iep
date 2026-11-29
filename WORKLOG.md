@@ -68,3 +68,8 @@
 - 구현: `frontend/src/app/components/doc/`에 공통 문서 컴포넌트(`GuideBanner`·`RoleLegend`·`HintArea`·`MethodPicker`·`TimelineRows`·`TrialRows`·`NaRow`·`PrintPreview`·상수·예시 은행·칸 배열 정의)를 만들고 `2026 평가 도우미`를 인쇄 양식과 같은 표 입력 방식으로 통일함(기존 시트 머리글·백엔드 모델 무변경).
 - 검증: 백엔드 16개 테스트, `next lint`, 프로덕션 빌드 통과. 격리 Mock 서버·Chrome에서 가짜 학생코드 3명(`9001` 구어 문장 / `9002` 낱말·포인팅 / `9003` AAC·몸짓) 입력·AI 초안 빈 칸 반영·저장·A4 미리보기 각 1쪽·콘솔 오류 0건 확인.
 - 다음: 학생 특성 요약, IEP 작성(5영역×12단계), 모니터링 시행기록, 개별화교육지원팀 협의록을 같은 양식 컴포넌트로 차례로 연결함. push·배포·운영 시트 쓰기는 승인 대기.
+
+### 2026-11-29 문서 양식 통일 — 학생 특성 요약
+- 구현: `학생` 시트 저장·조회 API와 공용 감사 로그(`/api/v1/documents/print-audit`)를 추가하고, `StudentProfileDoc`을 공통 문서 양식(`GuideBanner`·`RoleLegend`[■·●만]·`HintArea`·`NaRow`·`PrintPreview`)으로 연결함.
+- 검증: 백엔드 17개 테스트, `next lint`, 프로덕션 빌드 통과. Chrome에서 가짜 학생코드 3명(`9001` 구어 문장 / `9002` 낱말·포인팅 / `9003` AAC·몸짓) 입력·저장·A4 미리보기 각 1쪽·콘솔 오류 0건 확인.
+- 다음: IEP 작성(학생×5영역×12단계)과 학생 1명×5영역×학기 인쇄 미리보기를 추가함. push·배포·운영 시트 쓰기는 승인 대기.

@@ -23,6 +23,11 @@ from app.core.config import settings, sheet_id
 from app.core.security import create_access_token, decode_access_token, delete_session_cookie, set_session_cookie, verify_password_compat
 from app.core.time import now_kst, today_kst
 from app.services.evaluation_draft import ai_mode, draft_choices
+from app.services.iep_docs import (
+    STUDENT_PROFILE_HEADERS,
+    read_student_profiles,
+    save_student_profile,
+)
 from app.services.roster import TITLE, read_roster, source_roster, sync_roster
 from app.services.evaluation_store import read_history, save_batch
 
@@ -365,4 +370,75 @@ def print_audit(body: DocumentAccess, format: Literal["print", "hwpx", "copy"] =
     require_enrolled(body.classroom, [body.code])
     action = {"print": "2026 평가 인쇄", "hwpx": "2026 평가 HWPX 저장", "copy": "2026 평가 나이스 복사 요청"}[format]
     audit(action, user["id"])
+    return {"ok": True}
+
+
+def validate_clean_text(value: str, max_length: int = 4000) -> str:
+    clean = value.strip()
+    if len(clean) > max_length or PRIVATE_TEXT.search(clean):
+        raise ValueError("개인정보 또는 입력 길이를 확인하세요.")
+    return clean
+
+
+class StudentProfile(BaseModel):
+    year: str = Field(default="2027", pattern=r"^[0-9]{4}$")
+    classroom: str
+    code: str = Field(pattern=r"^[0-9]{4}$")
+    learning: str = ""
+    comm: str = ""
+    life: str = ""
+    health: str = ""
+    guide: str = ""
+    notes: str = ""
+    guardian: str = ""
+    updated_date: str = ""
+
+    @model_validator(mode="after")
+    def check_text(self):
+        for key in ("classroom", "learning", "comm", "life", "health", "guide", "notes", "guardian", "updated_date"):
+            setattr(self, key, validate_clean_text(getattr(self, key)))
+        if not self.classroom:
+            raise ValueError("학급을 선택하세요.")
+        if self.updated_date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", self.updated_date):
+            raise ValueError("작성일 형식을 확인하세요.")
+        return self
+
+
+@app.get("/api/v1/student-profiles")
+def list_student_profiles(classroom: str, year: str = "2027", user=Depends(current_user)):
+    require_class(classroom, user)
+    try:
+        rows = open_main_sheet(client()).worksheet("학생").get_all_values()
+    except gspread.WorksheetNotFound:
+        return []
+    return read_student_profiles(rows, classroom, year)
+
+
+@app.post("/api/v1/student-profiles")
+def upsert_student_profile(item: StudentProfile, user=Depends(current_user)):
+    require_class(item.classroom, user, "write")
+    require_enrolled(item.classroom, [item.code])
+    ws = worksheet("학생", STUDENT_PROFILE_HEADERS)
+    return save_student_profile(ws, item.model_dump(), account_tag(user["id"]))
+
+
+class GenericDocumentAudit(BaseModel):
+    doc: Literal["profile", "iep", "monitoring", "meeting"]
+    classroom: str
+    code: str = Field(pattern=r"^[0-9]{4}$")
+    format: Literal["print", "hwpx", "copy"] = "print"
+
+
+@app.post("/api/v1/documents/print-audit")
+def generic_print_audit(body: GenericDocumentAudit, user=Depends(current_user)):
+    require_class(body.classroom, user, "export")
+    require_enrolled(body.classroom, [body.code])
+    doc_label = {
+        "profile": "학생 특성 요약",
+        "iep": "IEP 문서",
+        "monitoring": "모니터링 시행기록",
+        "meeting": "개별화교육지원팀 협의록",
+    }[body.doc]
+    fmt_label = {"print": "인쇄", "hwpx": "HWPX 저장", "copy": "나이스 복사 요청"}[body.format]
+    audit(f"{doc_label} {fmt_label}", user["id"])
     return {"ok": True}
