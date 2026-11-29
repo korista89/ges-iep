@@ -95,3 +95,63 @@ class DocumentsTest(unittest.TestCase):
         self.assertEqual(audit_res.status_code, 200)
         actions = [row[1] for row in self.book.worksheet("접속기록").rows[1:]]
         self.assertIn("학생 특성 요약 HWPX 저장", actions)
+
+
+    def test_iep_plan_save_read_and_evidence_draft(self):
+        self.login()
+        plan = {
+            "year": "2027",
+            "semester": "1",
+            "classroom": "고1-1",
+            "code": "9001",
+            "domain": "의사소통",
+            "current_level": "2~3어절 문장으로 일상 요구를 표현함.",
+            "semester_goal": "학교 일상에서 필요한 물건이나 도움을 문장으로 요청한다.",
+            "semester_eval": "",
+            "notes": "해당 없음",
+            "guardian_note": "가정에서도 문장 요청을 격려함.",
+            "periods": {
+                "3-4월": {
+                    "goal": "매점에서 원하는 간식을 2어절 문장으로 5회 중 4회 요청한다.",
+                    "content": "간식 이름 말하기\n필요한 물건 요청하기",
+                    "method": "직접교수, 모델링",
+                    "criteria": "매점에서 2어절 문장으로 5회 중 4회 요청하는가?",
+                    "evaluation": "3-4월에는 모델링 후 5회 중 4회 문장으로 요청함.",
+                },
+                "5-7월": {
+                    "goal": "교실과 매점에서 촉구 없이 5회 중 4회 요청한다.",
+                    "content": "독립 문장 요청하기",
+                    "method": "시간지연, 시각적 촉구",
+                    "criteria": "촉구 없이 5회 중 4회 요청하는가?",
+                    "evaluation": "5-7월에는 독립적으로 5회 중 4회 요청함.",
+                },
+            },
+        }
+        saved = self.browser.post("/api/v1/iep/plans", json=plan)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        listed = self.browser.get("/api/v1/iep/plans", params={"classroom": "고1-1", "year": "2027"})
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(len(listed.json()), 1)
+        self.assertEqual(listed.json()[0]["periods"]["3-4월"]["method"], "직접교수, 모델링")
+
+        # 시행기록이 없으면 기간 평가 초안은 비워 두고, 두 기간 평가가 모두 있으면 학기 평가 초안만 생성됨
+        draft = self.browser.post("/api/v1/iep/draft", json=plan)
+        self.assertEqual(draft.status_code, 200, draft.text)
+        body = draft.json()
+        self.assertEqual(body["choices"]["3-4월"], [])
+        self.assertIn("시행기록", body["messages"]["3-4월"])
+        self.assertEqual(len(body["choices"]["semester_eval"]), 2)
+
+        # 한 기간 평가가 비어 있고 시행기록도 없으면 학기 평가 초안을 비움
+        missing_p2 = {
+            **plan,
+            "periods": {**plan["periods"], "5-7월": {**plan["periods"]["5-7월"], "evaluation": ""}},
+        }
+        draft2 = self.browser.post("/api/v1/iep/draft", json=missing_p2)
+        self.assertEqual(draft2.status_code, 200)
+        self.assertEqual(draft2.json()["choices"]["semester_eval"], [])
+        self.assertIn("필요합니다", draft2.json()["messages"]["semester_eval"])
+
+        # 잘못된 학기-기간 조합 거부
+        wrong_period = {**plan, "periods": {"8-10월": plan["periods"]["3-4월"]}}
+        self.assertEqual(self.browser.post("/api/v1/iep/plans", json=wrong_period).status_code, 422)

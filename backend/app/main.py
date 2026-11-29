@@ -24,9 +24,17 @@ from app.core.security import create_access_token, decode_access_token, delete_s
 from app.core.time import now_kst, today_kst
 from app.services.evaluation_draft import ai_mode, draft_choices
 from app.services.iep_docs import (
+    IEP_DOMAINS,
+    IEP_HEADERS,
+    IEP_PERIOD_HEADERS,
+    IEP_PERIODS_BY_SEMESTER,
     STUDENT_PROFILE_HEADERS,
+    read_iep_plans,
     read_student_profiles,
+    read_trial_records,
+    save_iep_plan,
     save_student_profile,
+    summarize_trials_for_draft,
 )
 from app.services.roster import TITLE, read_roster, source_roster, sync_roster
 from app.services.evaluation_store import read_history, save_batch
@@ -442,3 +450,112 @@ def generic_print_audit(body: GenericDocumentAudit, user=Depends(current_user)):
     fmt_label = {"print": "인쇄", "hwpx": "HWPX 저장", "copy": "나이스 복사 요청"}[body.format]
     audit(f"{doc_label} {fmt_label}", user["id"])
     return {"ok": True}
+
+
+class IepPeriodInput(BaseModel):
+    goal: str = ""
+    content: str = ""
+    method: str = ""
+    criteria: str = ""
+    evaluation: str = ""
+
+    @model_validator(mode="after")
+    def check_text(self):
+        for key in ("goal", "content", "method", "criteria", "evaluation"):
+            setattr(self, key, validate_clean_text(getattr(self, key)))
+        return self
+
+
+class IepPlanInput(BaseModel):
+    year: str = Field(default="2027", pattern=r"^[0-9]{4}$")
+    semester: Literal["1", "2"]
+    classroom: str
+    code: str = Field(pattern=r"^[0-9]{4}$")
+    domain: Literal["의사소통", "자립생활", "신체활동", "여가활동", "생활적응"]
+    current_level: str = ""
+    semester_goal: str = ""
+    semester_eval: str = ""
+    notes: str = ""
+    guardian_note: str = ""
+    periods: dict[str, IepPeriodInput] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def check_text(self):
+        for key in ("classroom", "current_level", "semester_goal", "semester_eval", "notes", "guardian_note"):
+            setattr(self, key, validate_clean_text(getattr(self, key)))
+        if not self.classroom:
+            raise ValueError("학급을 선택하세요.")
+        allowed_periods = set(IEP_PERIODS_BY_SEMESTER[self.semester])
+        if not set(self.periods.keys()) <= allowed_periods:
+            raise ValueError("학기에 맞는 기간을 확인하세요.")
+        return self
+
+
+@app.get("/api/v1/iep/plans")
+def list_iep_plans(classroom: str, year: str = "2027", user=Depends(current_user)):
+    require_class(classroom, user)
+    book = open_main_sheet(client())
+    try:
+        iep_rows = book.worksheet("IEP").get_all_values()
+    except gspread.WorksheetNotFound:
+        iep_rows = []
+    try:
+        period_rows = book.worksheet("IEP기간").get_all_values()
+    except gspread.WorksheetNotFound:
+        period_rows = []
+    return read_iep_plans(iep_rows, period_rows, classroom, year)
+
+
+@app.post("/api/v1/iep/plans")
+def upsert_iep_plan(item: IepPlanInput, user=Depends(current_user)):
+    require_class(item.classroom, user, "write")
+    require_enrolled(item.classroom, [item.code])
+    iep_ws = worksheet("IEP", IEP_HEADERS)
+    period_ws = worksheet("IEP기간", IEP_PERIOD_HEADERS)
+    return save_iep_plan(iep_ws, period_ws, item.model_dump(), account_tag(user["id"]))
+
+
+@app.post("/api/v1/iep/draft")
+def iep_evaluation_draft(item: IepPlanInput, user=Depends(current_user)):
+    require_class(item.classroom, user, "write")
+    require_enrolled(item.classroom, [item.code])
+    mode = ai_mode()
+    if mode == "off":
+        raise HTTPException(503, "AI가 꺼져 있습니다. 평가 칸에 직접 작성할 수 있습니다.")
+
+    book = open_main_sheet(client())
+    try:
+        trial_rows = book.worksheet("시행기록").get_all_values()
+    except gspread.WorksheetNotFound:
+        trial_rows = []
+    all_trials = read_trial_records(trial_rows, item.classroom, item.year)
+    trial_by_period = {
+        t["period"]: t
+        for t in all_trials
+        if t["code"] == item.code and t["semester"] == item.semester and t["domain"] == item.domain
+    }
+
+    p1, p2 = IEP_PERIODS_BY_SEMESTER[item.semester]
+    choices: dict[str, list[str]] = {p1: [], p2: [], "semester_eval": []}
+    messages: dict[str, str] = {p1: "", p2: "", "semester_eval": ""}
+
+    for p in (p1, p2):
+        trec = trial_by_period.get(p)
+        if trec:
+            summary = summarize_trials_for_draft(trec["rows"], p, trec.get("criterion_pct", 80))
+            choices[p] = summary
+        if not choices[p]:
+            messages[p] = f"{p} 모니터링 시행기록이 없습니다. 시행기록을 먼저 입력하거나 관찰 사실을 직접 적어 주세요."
+
+    # 학기 평가는 두 기간 평가 또는 시행기록 근거가 모두 있을 때만 초안을 만든다.
+    ev1 = (item.periods.get(p1).evaluation if p1 in item.periods else "") or ("\n".join(choices[p1]))
+    ev2 = (item.periods.get(p2).evaluation if p2 in item.periods else "") or ("\n".join(choices[p2]))
+    if ev1.strip() and ev2.strip():
+        choices["semester_eval"] = [
+            f"{p1}: {ev1.strip()}",
+            f"{p2}: {ev2.strip()}",
+        ]
+    else:
+        messages["semester_eval"] = f"학기 평가 초안을 만들려면 {p1}과 {p2}의 기간 평가(또는 시행기록)가 모두 필요합니다."
+
+    return {"mode": mode, "choices": choices, "messages": messages}

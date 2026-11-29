@@ -2,14 +2,16 @@
 
 import { useEffect, useState } from 'react'
 import Eval2026Doc, { type Eval2026Session } from './components/Eval2026Doc'
+import IepDoc from './components/IepDoc'
 import StudentProfileDoc from './components/StudentProfileDoc'
 import { apiRequest } from './lib/api'
 
-type DocTab = 'eval2026' | 'profile'
+type DocTab = 'eval2026' | 'profile' | 'iep'
 
 const DOC_TABS: readonly { id: DocTab; label: string }[] = [
   { id: 'eval2026', label: '2026 평가 도우미' },
   { id: 'profile', label: '학생 특성 요약' },
+  { id: 'iep', label: 'IEP 작성 (5영역·12단계)' },
 ]
 
 export default function Home() {
@@ -79,6 +81,7 @@ export default function Home() {
             </nav>
             {tab === 'eval2026' && <Eval2026Doc session={session} classroom={classroom} onClassroomChange={setClassroom} />}
             {tab === 'profile' && <StudentProfileDoc session={session} classroom={classroom} onClassroomChange={setClassroom} />}
+            {tab === 'iep' && <IepDoc session={session} classroom={classroom} onClassroomChange={setClassroom} />}
           </>
         )}
       </main>
