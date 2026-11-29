@@ -7,7 +7,7 @@ import ClassGate from '../components/ClassGate'
 import IepEvalHelperWorkspace from './IepEvalHelperWorkspace'
 
 export default function Eval2026Page() {
-  const { user, classroom, setClassroom } = useAuth()
+  const { user, classroom, setClassroom, isAdmin } = useAuth()
   return (
     <AuthCheck>
       <AppShell
@@ -20,6 +20,7 @@ export default function Eval2026Page() {
               classes={user.classes}
               classroom={classroom}
               onClassroomChange={setClassroom}
+              isAdmin={isAdmin()}
             />
           )}
         </ClassGate>

@@ -205,11 +205,14 @@ export default function IepEvalHelperWorkspace({
   classes,
   classroom,
   onClassroomChange,
+  isAdmin = false,
 }: {
   classes: string[]
   classroom: string
   onClassroomChange: (cls: string) => void
+  isAdmin?: boolean
 }) {
+  const isClassAccountLocked = !isAdmin && classes.length <= 1
   const [stepPage, setStepPage] = useState<1 | 2>(1)
   const [guideOpen, setGuideOpen] = useState(false)
   const [domains, setDomains] = useState<ChecklistDomain[]>([])
@@ -898,13 +901,14 @@ export default function IepEvalHelperWorkspace({
                 </label>
                 <select
                   value={gradeLabel}
+                  disabled={isClassAccountLocked}
                   onChange={e => setGradeLabel(e.target.value)}
                   style={{
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: 8,
                     border: '1px solid #cbd5e1',
-                    background: '#fff',
+                    background: isClassAccountLocked ? '#f1f5f9' : '#fff',
                     fontWeight: 600,
                   }}
                 >
@@ -938,13 +942,14 @@ export default function IepEvalHelperWorkspace({
                 </label>
                 <select
                   value={classroom}
+                  disabled={isClassAccountLocked}
                   onChange={e => onClassroomChange(e.target.value)}
                   style={{
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: 8,
                     border: '1px solid #cbd5e1',
-                    background: '#fff',
+                    background: isClassAccountLocked ? '#f1f5f9' : '#fff',
                     fontWeight: 600,
                   }}
                 >
