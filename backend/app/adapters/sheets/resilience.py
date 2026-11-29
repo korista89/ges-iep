@@ -113,7 +113,8 @@ def resilient_call(key: Hashable, source: str, fn: Callable[[], Any], mark_stale
             try:
                 value = fn()
                 with _lock:
-                    _last_good[key] = (time.time(), value)
+                    if state is not None and state.allow_stale:
+                        _last_good[key] = (time.time(), value)
                     _failed_until.pop(key, None)
                 return value
             except Exception as exc:
@@ -124,7 +125,7 @@ def resilient_call(key: Hashable, source: str, fn: Callable[[], Any], mark_stale
                     time.sleep(RETRY_DELAY_SECONDS)
         with _lock:
             _failed_until[key] = time.time() + FAILURE_WINDOW_SECONDS
-        logger.error(f"Sheets read failed for '{source}': {last_exc}")
+        logger.error("시트 읽기 실패 (%s)", type(last_exc).__name__)
 
     state = _request_state.get()
     if good and state is not None and state.allow_stale and (now - good[0]) < LAST_GOOD_MAX_AGE_SECONDS:

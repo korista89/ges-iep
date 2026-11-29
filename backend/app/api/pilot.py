@@ -34,7 +34,7 @@ def permissions(user):
         writable = classes
         if user.get("account_admin") or user.get("role") == "division_head":
             writable = [c for c in classes if c in user.get("assigned", [])]
-        return {"read": classes, "write": writable, "export": classes}
+        return {"read": classes, "write": writable, "export": writable}
     raw = os.getenv("IEP_PILOT_GRANTS_JSON", "").strip()
     if not raw:
         if settings.ENVIRONMENT == "development":

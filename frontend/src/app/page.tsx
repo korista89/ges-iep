@@ -2,7 +2,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { downloadHwpxFromDom } from './lib/hwpx'
-import { parseTsv } from './lib/tsv'
+import ObservationGuide from './ObservationGuide'
+import { reviewPastedPlans } from './lib/tsv'
 
 const plan = [
   ['competency', '학기 핵심 지도 역량'], ['current', '학기 현행수준'], ['semester_goal', '2학기 목표'],
@@ -22,6 +23,10 @@ const names = ['학생코드', '과목 또는 영역', ...plan.map(([, label]) =
 const importKeys = ['code', 'subject', ...plan.map(([key]) => key)]
 const blank = (classroom: string): Row => ({ classroom, code: '', subject: '', observation: '', revision: '', ...Object.fromEntries([...plan, ...results].map(([key]) => [key, ''])) })
 
+class ApiError extends Error {
+  constructor(readonly status: number, message: string) { super(message) }
+}
+
 async function request<T>(path: string, body?: unknown, requestId?: string): Promise<T> {
   const response = await fetch('/api/v1/' + path, body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...(requestId ? { 'Request-Id': requestId } : {}) }, body: JSON.stringify(body),
@@ -29,7 +34,7 @@ async function request<T>(path: string, body?: unknown, requestId?: string): Pro
     throw new Error('서버에 연결하지 못했습니다. 입력을 유지했습니다. 연결이 복구되면 같은 내용으로 다시 시도하세요.')
   })
   const data = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : '서버 응답을 확인하지 못했습니다. 입력을 유지했습니다.')
+  if (!response.ok) throw new ApiError(response.status, typeof data?.detail === 'string' ? data.detail : '서버 응답을 확인하지 못했습니다. 입력을 유지했습니다.')
   return data
 }
 
@@ -43,6 +48,7 @@ export default function Home() {
   const [canSyncRoster, setCanSyncRoster] = useState(false)
   const [students, setStudents] = useState<string[]>([])
   const [saved, setSaved] = useState<Row[]>([])
+  const [conflict, setConflict] = useState<Row>()
   const [choices, setChoices] = useState<Choices>()
   const [checked, setChecked] = useState<Record<string, string[]>>({})
   const [paste, setPaste] = useState('')
@@ -51,8 +57,10 @@ export default function Home() {
   const [reload, setReload] = useState(0)
   const [dirty, setDirty] = useState(false)
   const retry = useRef<{ payload: string; id: string }>()
-  const canWrite = access.write.includes(row.classroom)
-  const canExport = access.export.includes(row.classroom)
+  const classWritable = access.write.includes(row.classroom)
+  const historical = schoolRoster && !!row.revision && loadedClass === row.classroom && !students.includes(row.code)
+  const canWrite = classWritable && !historical
+  const canExport = access.export.includes(row.classroom) && !historical
   const documentAccess = { classroom: row.classroom, code: row.code, subject: row.subject }
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -115,10 +123,15 @@ export default function Home() {
 
   function edit(next: Row) {
     if (!canLeave()) return
+    openRow(next)
+  }
+
+  function openRow(next: Row) {
     setDirty(false)
     setReviewed(false)
     setPaste('')
     setRow(next)
+    setConflict(undefined)
     setChoices(undefined)
     setChecked({})
     setPending([])
@@ -138,44 +151,27 @@ export default function Home() {
   function parsePaste() {
     setError('')
     setPending([])
-    const cells = parseTsv(paste)
-    if (!cells) {
-      setError('큰따옴표로 묶인 셀을 확인한 뒤 시트에서 다시 복사하세요.')
-      return
+    try {
+      setPending(reviewPastedPlans(paste, names, importKeys, schoolRoster ? students : undefined))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '붙여넣은 내용을 확인하세요.')
     }
-    if (!cells.length) return
-    let indices = importKeys.map((_, i) => i)
-    if (cells[0].includes('학생코드')) {
-      const header = cells.shift()!
-      if (header.some(label => /^(?:학생\s*)?(?:이름|성명)$/.test(label))) {
-        setError('이름 열을 지운 뒤 다시 붙여넣으세요.')
-        return
-      }
-      indices = names.map(label => header.indexOf(label))
-      if (indices[1] < 0) indices[1] = header.findIndex(name => ['과목', '영역'].includes(name))
-    }
-    if (indices[0] < 0 || indices[1] < 0 || !cells.length || cells.length > 100 || cells.some(parts =>
-      !/^[0-9]{4}$/.test(parts[indices[0]] ?? '') || !parts[indices[1]] || parts.some((value, i) =>
-        value && (!indices.includes(i) || /(?:이름|성명)[:：]|[가-힣]{2,4}\s*(?:학생|교사|보호자)(?:은|는|이|가|의)/.test(value))))) {
-      setError('1~100행의 학생코드와 과목을 확인하세요. 이름 열이나 추가 열은 지운 뒤 다시 붙여넣으세요.')
-      return
-    }
-    if (schoolRoster && cells.some(parts => !students.includes(parts[indices[0]]))) {
-      setError('현재 학급의 재학생 명단과 붙여넣은 학생코드를 확인하세요.')
-      return
-    }
-    setPending(cells.map(parts => ({
-      values: Object.fromEntries(importKeys.flatMap((key, i) => indices[i] < 0 || parts[indices[i]] === undefined
-        ? [] : [[key, parts[indices[i]]]])),
-      code: parts[indices[0]],
-      subject: parts[indices[1]],
-    })))
   }
 
   async function save(items: Row[], fromPaste = false) {
     const payload = JSON.stringify(items)
     if (retry.current?.payload !== payload) retry.current = { payload, id: crypto.randomUUID() }
-    const response = await request<{ saved: number; items: Row[] }>('evaluations', items, retry.current.id)
+    let response: { saved: number; items: Row[] }
+    try {
+      response = await request('evaluations', items, retry.current.id)
+    } catch (err) {
+      if (!fromPaste && err instanceof ApiError && err.status === 409) {
+        const latest = await request<Row[]>('evaluations?classroom=' + encodeURIComponent(row.classroom))
+        setConflict(latest.find(item => item.code === row.code && item.subject === row.subject))
+      }
+      throw err
+    }
+    setConflict(undefined)
     retry.current = undefined
     if (fromPaste) {
       setPending([])
@@ -237,29 +233,34 @@ export default function Home() {
             <h2>학급 작성 현황</h2>
             <button onClick={() => setReload(value => value + 1)}>목록 새로고침</button>
             {canSyncRoster && <button onClick={() => void run(async () => {
-              const counts = await request<{ students: number; classes: number }>('classes/students/sync-pbst', {})
+              type Changes = { students: number; classes: number; added: number; moved: number; removed: number; confirmation: string }
+              const counts = await request<Changes>('classes/students/sync-pbst', {})
+              if ((counts.moved || counts.removed) && !window.confirm(`추가 ${counts.added}명 · 학급 이동 ${counts.moved}명 · 재학 명단 제외 ${counts.removed}명입니다. 반영할까요?`)) return
+              if (counts.added || counts.moved || counts.removed) {
+                await request('classes/students/sync-pbst?apply=true&confirmation=' + counts.confirmation, {})
+              }
               setNotice(`재학생 ${counts.students}명 · ${counts.classes}학급을 동기화했습니다.`)
               setReload(value => value + 1)
             })}>PBST 재학생 명단 동기화</button>}
-            {schoolRoster && loadedClass === row.classroom && <p>이 학급 재학생 {students.length}명</p>}
+            {schoolRoster && loadedClass === row.classroom && <p>이 학급 재학생 {students.length}명 · 평가가 한 건도 없는 학생 {students.filter(code => !saved.some(item => item.code === code && (item.period_eval || item.semester_eval))).length}명</p>}
             <table><thead><tr><th>학생코드</th><th>과목·영역</th><th>11-2월</th><th>2학기</th></tr></thead>
               <tbody>{(loadedClass === row.classroom ? saved : []).map(item => <tr key={JSON.stringify([item.code, item.subject])}>
                 <td><button onClick={() => edit(item)}>{item.code}</button></td><td>{item.subject}</td>
                 <td>{item.period_eval ? '작성' : '빈 칸'}</td><td>{item.semester_eval ? '작성' : '빈 칸'}</td>
               </tr>)}
               {schoolRoster && loadedClass === row.classroom && students.filter(code => !saved.some(item => item.code === code)).map(code =>
-                <tr key={code}><td>{canWrite ? <button onClick={() => edit({ ...blank(row.classroom), code })}>{code}</button> : code}</td>
+                <tr key={code}><td>{classWritable ? <button onClick={() => edit({ ...blank(row.classroom), code })}>{code}</button> : code}</td>
                   <td>평가 미작성</td><td>빈 칸</td><td>빈 칸</td></tr>)}</tbody>
             </table>
-            <button disabled={!canWrite} onClick={() => edit(blank(row.classroom))}>새 평가</button>
+            <button disabled={!classWritable} onClick={() => edit(blank(row.classroom))}>새 평가</button>
           </section>
-          {canWrite && <section>
+          {classWritable && <section>
             <h2>여러 명 붙여넣기</h2>
             <p>복사할 열 순서 — {names.join(' · ')}. 학생 이름 열을 먼저 지워 주세요.</p>
             <label>탭으로 구분한 계획<textarea value={paste} onChange={event => { setPaste(event.target.value); setPending([]) }} /></label>
             <button disabled={loadedClass !== row.classroom} onClick={parsePaste}>저장 전 확인</button>
             {pending.length > 0 && <>
-              <ul>{pending.map((item, index) => <li key={index}>{item.code} · {item.subject}</li>)}</ul>
+              <ul>{pending.map((item, index) => <li key={index}>{item.code} · {item.subject} · {saved.some(old => old.code === item.code && old.subject === item.subject) ? '기존 계획 수정' : '신규'}</li>)}</ul>
               <button disabled={loadedClass !== row.classroom} onClick={() => void run(() => save(pending.map(item => {
                 const existing = saved.find(candidate => candidate.code === item.code && candidate.subject === item.subject)
                 return { ...(existing ?? blank(row.classroom)), ...item.values, code: item.code, subject: item.subject }
@@ -268,6 +269,7 @@ export default function Home() {
           </section>}
           <section>
             <h2>2학기 계획과 11-2월 계획</h2>
+            {row.code && <p>{row.classroom} · {row.code} · {row.subject || '과목 입력 전'} · {historical ? '이전 재학 기록 · 조회만 가능' : dirty ? '저장 전' : row.revision ? '저장됨' : '새 평가'}</p>}
             <div className="grid">
               <label>학생코드{schoolRoster ? <select value={row.code} disabled={!canWrite || !!row.revision || loadedClass !== row.classroom}
                 onChange={event => row.code ? edit({ ...blank(row.classroom), code: event.target.value }) : update('code', event.target.value)}>
@@ -281,11 +283,17 @@ export default function Home() {
           </section>
           <section>
             <h2>11-2월 관찰 근거</h2>
+            <ObservationGuide />
             <label>관찰 기록
               <textarea readOnly={!canWrite} maxLength={4000} value={row.observation} onChange={event => update('observation', event.target.value)} />
             </label>
             <p>한 줄에 관찰 한 건을 적으세요. 활동 상황, 실제 반응, 의사소통 방식, 촉구와 확인한 횟수를 기록합니다.</p>
             <p>{modeLabels[mode]}</p>
+            {mode === 'gemini' && <details><summary>외부로 보낼 내용 확인</summary>
+              {[['goal','11-2월 목표'], ['semester_goal','2학기 목표'], ['criteria','평가 계획'], ['observation','11-2월 관찰'], ['previous','8-10월 평가']].map(([key,label]) =>
+                <div key={key}><strong>{label}</strong><p style={{ whiteSpace: 'pre-wrap' }}>{row[key]?.replace(/(?<!\d)\d{4,}(?!\d)/g, '[번호 삭제]')}</p></div>)}
+              <p>식별 가능한 표현이 있으면 해당 입력 칸을 수정하세요.</p>
+            </details>}
             {mode === 'gemini' && <label>
               <input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} />
               Gemini로 보내는 목표·평가 계획·관찰·8-10월 평가에서 이름과 식별정보를 제거했습니다.
@@ -312,13 +320,30 @@ export default function Home() {
             </details>}
             <label>평가 문장<textarea readOnly={!canWrite} value={row[key]} onChange={event => update(key, event.target.value)} /></label>
             <button disabled={!canExport || !row[key] || !row.code || !row.subject} onClick={() => void run(async () => {
+              await request('evaluations/print-audit?format=copy', documentAccess)
               await navigator.clipboard.writeText(row[key])
               setNotice(label + '을 복사했습니다.')
-              await request('evaluations/print-audit?format=copy', documentAccess)
              })}>나이스용 복사</button>
             <small>{Array.from(row[key]).length}자 · 나이스 제한 확인 필요</small>
           </section>)}
-          <button className="primary" disabled={!canWrite || loadedClass !== row.classroom} onClick={() => void run(() => save([row]))}>평가 저장</button>
+          {conflict && <section><h2>같은 평가의 최신 저장본이 있습니다</h2>
+            <p>각 칸에서 내 입력을 유지하거나 최신 문장을 가져온 뒤 다시 저장하세요.</p>
+            {[...plan, ['observation', '관찰 기록'], ...results].filter(([key]) => row[key] !== conflict[key]).map(([key, label]) =>
+              <div key={key}><strong>{label}</strong><p>내 입력 · {row[key] || '빈 칸'}</p><p>최신 저장본 · {conflict[key] || '빈 칸'}</p>
+                <button onClick={() => update(key, conflict[key])}>이 칸에 최신 내용 적용</button></div>)}
+            <button onClick={() => { setRow(old => ({ ...old, revision: conflict.revision })); setConflict(undefined); setDirty(true); setError('') }}>비교 완료 · 현재 입력 유지</button>
+          </section>}
+          <button className="primary" disabled={!canWrite || !!conflict || loadedClass !== row.classroom} onClick={() => void run(() => save([row]))}>평가 저장</button>
+          {schoolRoster && canWrite && <button disabled={!row.code || !row.subject || !!paste || !!conflict || loadedClass !== row.classroom}
+            onClick={() => void run(async () => {
+              await save([row])
+              const next = students.find(code => code !== row.code && !saved.some(item => item.code === code && (item.period_eval || item.semester_eval)))
+              if (next) {
+                const existing = saved.find(item => item.code === next && item.subject === row.subject)
+                openRow(existing || { ...blank(row.classroom), code: next, subject: row.subject })
+                setNotice('저장했습니다. 다음 미작성 학생의 평가를 열었습니다.')
+              }
+            })}>저장 후 다음 미작성 학생</button>}
           <button disabled={!canExport || !row.code || !row.subject} onClick={() => setPreview(value => !value)}>{preview ? '미리보기 닫기' : 'A4 미리보기'}</button>
           {preview && <>
             <span>예상 {pages}쪽</span>

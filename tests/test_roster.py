@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 from fastapi import HTTPException
 
-from app.services.roster import HEADERS, source_roster, store_roster
+from app.services.roster import HEADERS, source_roster, sync_roster
 
 
 class RosterTest(unittest.TestCase):
@@ -33,11 +33,25 @@ class RosterTest(unittest.TestCase):
         self.sheet.id, self.sheet.row_count = 55, 100
         roster = {"1019": "유1"}
         self.sheet.get_all_values.return_value = [HEADERS, ["고순회", "4409"]]
-        store_roster(self.book, roster)
+        preview = sync_roster(self.book, roster)
+        self.book.batch_update.assert_not_called()
+        with self.assertRaises(HTTPException):
+            sync_roster(self.book, roster, apply=True)
+        self.sheet.get_all_values.side_effect = [[HEADERS, ["고순회", "4409"]], [HEADERS, ["유1", "1019"]]]
+        sync_roster(self.book, roster, apply=True, confirmation=preview["confirmation"])
         req = self.book.batch_update.call_args.args[0]["requests"][0]["updateCells"]
         self.assertEqual(req["range"], {"sheetId": 55, "startColumnIndex": 0, "endColumnIndex": 2})
         self.assertEqual([[cell["userEnteredValue"]["stringValue"] for cell in row["values"]] for row in req["rows"]],
                          [HEADERS, ["유1", "1019"]])
+        self.sheet.get_all_values.side_effect = None
         self.sheet.get_all_values.return_value = [HEADERS, ["유1", "1019"]]
-        store_roster(self.book, roster)
+        sync_roster(self.book, roster, apply=True)
+        self.book.batch_update.assert_called_once()
+
+    def test_initial_empty_sheet_representation(self):
+        self.sheet.id, self.sheet.row_count = 5, 1000
+        roster = {"1019": "유1"}
+        self.sheet.get_all_values.side_effect = [[[]], [HEADERS, ["유1", "1019"]]]
+        result = sync_roster(self.book, roster, apply=True)
+        self.assertEqual(result["added"], 1)
         self.book.batch_update.assert_called_once()

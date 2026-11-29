@@ -1,5 +1,7 @@
 from contextlib import asynccontextmanager
 from datetime import datetime
+from itertools import zip_longest
+from gspread.utils import rowcol_to_a1
 import hashlib
 import hmac
 import re
@@ -12,7 +14,7 @@ from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, model_validator
 
-from app.adapters.sheets.client import get_sheets_client, open_main_sheet
+from app.adapters.sheets.client import get_cached, get_sheets_client, open_main_sheet, set_cached
 from app.adapters.sheets.resilience import SheetUnavailable, begin_request, end_request, invalidate_worksheet_lookups
 from app.api.scope import account_profile
 from app.api.pilot import permissions, school_mode
@@ -21,7 +23,7 @@ from app.core.config import settings, sheet_id
 from app.core.security import create_access_token, decode_access_token, delete_session_cookie, set_session_cookie, verify_password_compat
 from app.core.time import now_kst, today_kst
 from app.services.evaluation_draft import ai_mode, draft_choices
-from app.services.roster import TITLE, read_roster, source_roster, store_roster
+from app.services.roster import TITLE, read_roster, source_roster, sync_roster
 from app.services.evaluation_store import read_history, save_batch
 
 
@@ -175,10 +177,20 @@ def session_info(user):
 
 @app.get("/api/v1/auth/accounts")
 def login_accounts():
-    rows = user_rows()
+    cache_key = "login-choices:" + sheet_id(settings.ACCOUNTS_SHEET_URL)
+    cached = get_cached(cache_key, ttl=30)
+    if cached is not None:
+        return cached
+    sheet = client(readonly=True).open_by_key(sheet_id(settings.ACCOUNTS_SHEET_URL)).worksheet("Users")
+    headers = sheet.row_values(1)
+    if headers.count("ID") != 1:
+        raise HTTPException(503, "계정 시트의 머리글을 확인하세요.")
+    fields = [name for name in ("ID", "Role", "Roles", "Active") if name in headers]
+    columns = [rowcol_to_a1(1, headers.index(name) + 1)[:-1] for name in fields]
+    values_by_column = sheet.batch_get([f"{col}2:{col}" for col in columns])
     result = []
-    for values in rows[1:]:
-        row = dict(zip(rows[0], values))
+    for cells in zip_longest(*values_by_column, fillvalue=[]):
+        row = dict(zip(fields, (cell[0] if cell else "" for cell in cells)))
         identifier = row.get("ID", "").strip()
         if not identifier or row.get("Active", "").strip().lower() in {"false", "0", "inactive", "x", "no"}:
             continue
@@ -190,6 +202,7 @@ def login_accounts():
         else:
             tab = "teacher"
         result.append({"id": identifier, "tab": tab})
+    set_cached(cache_key, result)
     return result
 
 
@@ -200,10 +213,18 @@ def login(body: Login, response: Response):
         raise HTTPException(429, "잠시 뒤 다시 시도하세요.")
     try:
         row = account(user_id)
+        if settings.ENVIRONMENT == "production":
+            events = worksheet("접속기록", ["일시", "동작", "계정HMAC"]).get_all_values()
+            remaining = login_throttle.shared_retry_after(events, account_tag(user_id), now_kst().timestamp())
+            if remaining:
+                raise HTTPException(429, "잠시 뒤 다시 시도하세요.", headers={"Retry-After": str(remaining)})
         if not verify_password_compat(body.password, row.get("Password", "")).verified:
+            if settings.ENVIRONMENT == "production":
+                audit("로그인 인증 실패", user_id)
             raise HTTPException(401, "로그인 정보를 확인하세요.")
-    except HTTPException:
-        login_throttle.record_failure(user_id)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            login_throttle.record_failure(user_id)
         raise
     check_expiration(row)
     session = session_info(profile(row))
@@ -294,15 +315,16 @@ def class_workspace(classroom: str, user=Depends(current_user)):
 
 
 @app.post("/api/v1/classes/students/sync-pbst")
-def sync_students(user=Depends(current_user)):
+def sync_students(apply: bool = False, confirmation: str = "", user=Depends(current_user)):
     if not school_mode() or not user["account_admin"]:
         raise HTTPException(403, "학교 관리자만 재학생 명단을 동기화할 수 있습니다.")
     settings.validate()
     source = client(readonly=True).open_by_key(sheet_id(settings.ACCOUNTS_SHEET_URL))
     roster = source_roster(source)
-    store_roster(open_main_sheet(client()), roster)
-    audit("재학생 코드 동기화", user["id"])
-    return {"students": len(roster), "classes": len(set(roster.values()))}
+    report = sync_roster(open_main_sheet(client()), roster, apply=apply, confirmation=confirmation)
+    if apply:
+        audit("재학생 코드 동기화", user["id"])
+    return report
 
 
 @app.post("/api/v1/evaluations")
@@ -340,6 +362,7 @@ class DocumentAccess(BaseModel):
 @app.post("/api/v1/evaluations/print-audit")
 def print_audit(body: DocumentAccess, format: Literal["print", "hwpx", "copy"] = "print", user=Depends(current_user)):
     require_class(body.classroom, user, "export")
-    action = {"print": "2026 평가 인쇄", "hwpx": "2026 평가 HWPX 저장", "copy": "2026 평가 나이스 복사"}[format]
+    require_enrolled(body.classroom, [body.code])
+    action = {"print": "2026 평가 인쇄", "hwpx": "2026 평가 HWPX 저장", "copy": "2026 평가 나이스 복사 요청"}[format]
     audit(action, user["id"])
     return {"ok": True}

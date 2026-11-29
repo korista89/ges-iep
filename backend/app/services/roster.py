@@ -1,4 +1,6 @@
 """2026학년도 학급학생 탭. PBST 원장에서는 재학 표식·학급·코드만 읽는다."""
+import hashlib
+import json
 import re
 from itertools import zip_longest
 
@@ -61,23 +63,33 @@ def parse_roster(rows):
     return roster
 
 
-def store_roster(book, roster):
+def sync_roster(book, roster, *, apply=False, confirmation=""):
     try:
         ws = book.worksheet(TITLE)
     except gspread.WorksheetNotFound:
-        try:
-            ws = book.add_worksheet(title=TITLE, rows=max(1000, len(roster) + 1), cols=2)
-        except gspread.exceptions.APIError:
-            ws = book.worksheet(TITLE)
-    current = ws.get_all_values()
-    if current and parse_roster(current) == roster:
-        return
+        ws = None
+    rows = ws.get_all_values() if ws is not None else []
+    current = parse_roster(rows) if any(any(row) for row in rows) else {}
+    moved = sum(current[c] != roster[c] for c in current.keys() & roster.keys())
+    removed = len(current.keys() - roster.keys())
+    token = hashlib.sha256(json.dumps([current, roster], sort_keys=True).encode()).hexdigest()
+    report = {"students": len(roster), "classes": len(set(roster.values())),
+              "added": len(roster.keys() - current.keys()), "removed": removed, "moved": moved,
+              "confirmation": token}
+    if not apply or current == roster:
+        return report
+    if (removed or moved or confirmation) and confirmation != token:
+        raise HTTPException(409, "명단 변경 내역을 다시 확인한 뒤 적용하세요.")
+    if ws is None:
+        ws = book.add_worksheet(title=TITLE, rows=max(1000, len(roster) + 1), cols=2)
     if len(roster) + 1 > ws.row_count:
         ws.add_rows(len(roster) + 1 - ws.row_count)
     rows = [HEADERS, *([roster[code], code] for code in sorted(roster))]
-    # 학급학생 탭 A:B 전체를 한 번에 교체한다. 축소된 명단의 끝 행도 함께 비운다.
     book.batch_update({"requests": [{"updateCells": {
         "range": {"sheetId": ws.id, "startColumnIndex": 0, "endColumnIndex": 2},
         "fields": "userEnteredValue",
         "rows": [{"values": [{"userEnteredValue": {"stringValue": v}} for v in row]} for row in rows],
     }}]})
+    if read_roster(ws) != roster:
+        raise HTTPException(503, "쓰기 후 원장과 전체 대조가 일치하지 않습니다. 명단을 다시 확인하세요.")
+    return report

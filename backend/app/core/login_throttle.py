@@ -1,9 +1,9 @@
 """로그인 대입 공격 완화: 같은 계정이 15분 안에 10번 틀리면 남은 시간만큼 잠근다.
 
 계정 단위로만 센다(학교 전체가 한 공인 IP를 쓰므로 IP 단위 잠금은 정상 사용자를 막는다).
-# ponytail: 인스턴스 메모리 저장 — Vercel 인스턴스가 여러 개면 인스턴스마다 따로 센다.
-#   더 엄격히 하려면 시트나 외부 저장소로 옮긴다.
+운영에서는 활성 계정에 대해 인스턴스 공통 감사 이력도 검사한다.
 """
+from datetime import datetime
 import time
 from typing import Dict, List
 
@@ -44,3 +44,16 @@ def record_failure(user_id: str, now: float = None) -> None:
 
 def record_success(user_id: str) -> None:
     _fails.pop(_key(user_id), None)
+
+def shared_retry_after(rows, tag, now):
+    failures = []
+    for row in reversed(rows):
+        if len(row) != 3 or row[2] != tag or row[1] not in {"로그인", "로그인 인증 실패"}:
+            continue
+        event = datetime.fromisoformat(row[0]).timestamp()
+        if row[1] == "로그인" or now - event >= WINDOW_SECONDS:
+            break
+        failures.append(event)
+        if len(failures) == MAX_FAILS:
+            return max(1, int(WINDOW_SECONDS - (now - event)) + 1)
+    return 0

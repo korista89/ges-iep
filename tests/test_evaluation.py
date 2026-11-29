@@ -26,6 +26,15 @@ class Sheet:
     def row_values(self, index):
         return self.rows[index - 1] if index <= len(self.rows) else []
 
+    def batch_get(self, ranges):
+        result = []
+        for column in ranges:
+            index = ord(column[0]) - ord("A")
+            if self.rows[0][index] == "Password":
+                raise AssertionError("계정 선택 목록에서 비밀번호 열을 요청함")
+            result.append([[row[index]] if len(row) > index else [] for row in self.rows[1:]])
+        return result
+
     def add_cols(self, count):
         self.col_count += count
 
@@ -230,7 +239,14 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(self.records(), [])
         self.assertEqual(self.save(self.row(code="9001")).status_code, 200)
         self.assertEqual(self.draft(self.row(code="9002")).status_code, 422)
-        self.assertTrue(self.login("admin-qa").json()["can_sync_roster"])
+        self.book.tabs["학급학생"].rows[1][0] = "고1-2"
+        self.assertEqual(len(self.browser.get(url, params=home).json()["evaluations"]), 1)
+        self.assertEqual(self.save(self.row(code="9001")).status_code, 422)
+        self.assertEqual(self.browser.post("/api/v1/evaluations/print-audit?format=copy", json=self.row(code="9001")).status_code, 422)
+        del self.book.tabs["학급학생"].rows[1]
+        admin = self.login("admin-qa").json()
+        self.assertTrue(admin["can_sync_roster"])
+        self.assertEqual(admin["access"]["export"], [])
         self.assertEqual(self.browser.get(url, params=other).json()["students"], ["9002"])
         self.assertEqual(self.save(self.row()).status_code, 403)
 
@@ -240,6 +256,16 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(main.permissions(prof)["read"], [])
         prof = main.profile({"ID": "fixture", "Role": "teacher", "AssignedClasses": "340,440"})
         self.assertEqual(main.permissions(prof)["write"], ["중순회", "고순회"])
+
+    def test_shared_failures_survive_process_counter_reset(self):
+        with patch.object(main.settings, "ENVIRONMENT", "production"):
+            for _ in range(main.login_throttle.MAX_FAILS):
+                main.login_throttle.record_success("qa")
+                failure = self.browser.post("/api/v1/auth/login", json={"user_id": "qa", "password": "wrong"})
+                self.assertEqual(failure.status_code, 401)
+            main.login_throttle.record_success("qa")
+            self.assertEqual(self.login().status_code, 429)
+            self.assertEqual(self.login("other").status_code, 200)
 
     def test_save_retry_and_stale_revision(self):
         self.login()
