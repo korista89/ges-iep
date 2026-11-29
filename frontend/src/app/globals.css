@@ -16,13 +16,19 @@ td, th { padding: .35rem; border-bottom: 1px solid #d2dce6; text-align: left; ov
 [role=alert] { color: #922725; }
 .print-sheet { background: white; width: min(100%, 186mm); min-height: 100mm; margin: 1rem auto; overflow-wrap: anywhere; }
 .print-sheet p { white-space: pre-wrap; }
+@media screen {
+  .print-src { position: fixed; left: -10000px; top: 0; visibility: hidden; pointer-events: none; }
+}
 @page { size: A4; margin: 12mm; }
 @media print {
-  body { background: white; }
-  .screen { display: none !important; }
-  main, .print-sheet { width: 100%; margin: 0; }
-  .print-sheet { border: 0; padding: 0; }
+  body { background: white !important; }
+  .screen, .no-print { display: none !important; }
+  main, .print-sheet, .print-src { width: 100% !important; margin: 0 !important; position: static !important; visibility: visible !important; }
+  .print-sheet, .print-src { border: 0 !important; padding: 0 !important; box-shadow: none !important; }
 }
+.doc-nav { display: flex; gap: .4rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.doc-nav button { margin: 0; border-radius: 999px; padding: .42rem .95rem; font-size: .92rem; }
+.doc-nav button[aria-current=page] { background: #173855; color: white; border-color: #173855; }
 .login-screen { min-height: 100vh; display: grid; place-items: center; width: 100%; margin: 0; padding: 1rem; background: #193956; }
 .login-card { width: min(100%, 28rem); padding: 2rem; }
 .login-card form { padding: 0; border: 0; }
