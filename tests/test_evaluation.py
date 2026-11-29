@@ -315,3 +315,51 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(self.save(self.row(1)).status_code, 200)
         self.assertEqual(ws.rows[0], main.HEADERS)
         self.assertEqual(self.records()[0]["period_eval"], "기존 평가")
+
+
+    def test_eval2026_observation_examples_and_ai_draft(self):
+        self.login("qa")
+        payload = {
+            "classroom": "고1-1",
+            "code": "9001",
+            "subject": "국어",
+            "competency": "의사소통",
+            "current": "친숙한 낱말을 읽고 그림과 짝지을 수 있음.",
+            "semester_goal": "시각 단서를 활용해 일상 낱말을 5회 중 4회 읽는다.",
+            "goal": "그림카드를 보고 2어절로 요구를 5회 중 4회 표현한다.",
+            "previous": "8-10월 수업에서 그림카드를 보고 5회 중 3회 반응함.",
+            "content": "그림카드 변별하기\n2어절 말하기",
+            "method": "시각적 촉구(자료), 모델링",
+            "criteria": "그림카드를 보고 2어절로 5회 중 4회 표현하는가?",
+            "checklist": ["낱말·짧은 구어(2~3어절) 사용", "간접 언어·시각 촉구로 수행"],
+        }
+        res = self.browser.post("/api/v1/evaluations/observation-examples", json=payload)
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        c_8_10 = sum(len(g["items"]) for g in body["period_8_10"])
+        c_11_2 = sum(len(g["items"]) for g in body["period_11_2"])
+        self.assertEqual(c_8_10, 30)
+        self.assertEqual(c_11_2, 30)
+
+        draft_res = self.browser.post(
+            "/api/v1/evaluations/ai-draft",
+            json={
+                "classroom": "고1-1",
+                "code": "9001",
+                "subject": "국어",
+                "competency": "의사소통",
+                "current": payload["current"],
+                "semester_goal": payload["semester_goal"],
+                "goal": payload["goal"],
+                "criteria": payload["criteria"],
+                "previous": payload["previous"],
+                "obs_8_10": body["period_8_10"][0]["items"][0],
+                "obs_11_2": body["period_11_2"][0]["items"][0],
+            },
+        )
+        self.assertEqual(draft_res.status_code, 200)
+        draft = draft_res.json()
+        self.assertTrue(draft["period_eval"].endswith(("함.", "음.", "됨.")))
+        self.assertTrue(draft["semester_eval"].endswith(("함.", "음.", "됨.")))
+        self.assertNotIn("%", draft["period_eval"])
+        self.assertNotIn("%", draft["semester_eval"])

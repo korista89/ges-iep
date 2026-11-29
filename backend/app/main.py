@@ -30,7 +30,12 @@ from app.core import login_throttle
 from app.core.config import settings, sheet_id
 from app.core.security import create_access_token, decode_access_token, delete_session_cookie, set_session_cookie, verify_password_compat
 from app.core.time import now_kst, today_kst
-from app.services.evaluation_draft import ai_mode, draft_choices
+from app.services.evaluation_draft import (
+    ai_mode,
+    draft_choices,
+    generate_evaluation_drafts,
+    generate_observation_examples,
+)
 from app.services.iep_docs import (
     IEP_DOMAINS,
     IEP_HEADERS,
@@ -398,6 +403,90 @@ def draft(item: Evaluation, reviewed: bool = False, user=Depends(current_user)):
     require_class(item.classroom, user, "write")
     require_enrolled(item.classroom, [item.code])
     return draft_choices(item, reviewed)
+
+
+class ObservationExampleRequest(BaseModel):
+    classroom: str
+    code: str = Field(pattern=r"^[0-9]{4}$")
+    subject: str = Field(min_length=1, max_length=60)
+    competency: str = Field(min_length=1, max_length=200)
+    current: str = Field(min_length=1, max_length=4000)
+    semester_goal: str = Field(min_length=1, max_length=4000)
+    goal: str = Field(min_length=1, max_length=4000)
+    previous: str = ""
+    content: str = ""
+    method: str = ""
+    criteria: str = ""
+    profile_learning: str = ""
+    profile_life: str = ""
+    profile_health: str = ""
+    checklist: list[str] = Field(default_factory=list, max_length=60)
+
+    @model_validator(mode="after")
+    def check_text(self):
+        for key in (
+            "classroom",
+            "subject",
+            "competency",
+            "current",
+            "semester_goal",
+            "goal",
+            "previous",
+            "content",
+            "method",
+            "criteria",
+            "profile_learning",
+            "profile_life",
+            "profile_health",
+        ):
+            setattr(self, key, validate_clean_text(getattr(self, key)))
+        self.checklist = [validate_clean_text(c, 120) for c in self.checklist if c.strip()]
+        return self
+
+
+@app.post("/api/v1/evaluations/observation-examples")
+def observation_examples(body: ObservationExampleRequest, reviewed: bool = False, user=Depends(current_user)):
+    require_class(body.classroom, user, "write")
+    require_enrolled(body.classroom, [body.code])
+    return generate_observation_examples(body, reviewed)
+
+
+class AiEvaluationDraftRequest(BaseModel):
+    classroom: str
+    code: str = Field(pattern=r"^[0-9]{4}$")
+    subject: str = Field(min_length=1, max_length=60)
+    competency: str = Field(min_length=1, max_length=200)
+    current: str = ""
+    semester_goal: str = Field(min_length=1, max_length=4000)
+    goal: str = Field(min_length=1, max_length=4000)
+    criteria: str = ""
+    previous: str = ""
+    obs_8_10: str = ""
+    obs_11_2: str = Field(min_length=1, max_length=4000)
+
+    @model_validator(mode="after")
+    def check_text(self):
+        for key in (
+            "classroom",
+            "subject",
+            "competency",
+            "current",
+            "semester_goal",
+            "goal",
+            "criteria",
+            "previous",
+            "obs_8_10",
+            "obs_11_2",
+        ):
+            setattr(self, key, validate_clean_text(getattr(self, key)))
+        return self
+
+
+@app.post("/api/v1/evaluations/ai-draft")
+def ai_evaluation_draft(body: AiEvaluationDraftRequest, reviewed: bool = False, user=Depends(current_user)):
+    require_class(body.classroom, user, "write")
+    require_enrolled(body.classroom, [body.code])
+    return generate_evaluation_drafts(body, reviewed)
 
 
 class DocumentAccess(BaseModel):

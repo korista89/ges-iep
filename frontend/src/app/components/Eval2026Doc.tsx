@@ -2,15 +2,18 @@
 
 import React, { useEffect, useRef, useState } from 'react'
 import ObservationGuide from '../ObservationGuide'
+import Eval2026AiWorkflow from './Eval2026AiWorkflow'
 import { ApiError, apiRequest } from '../lib/api'
 import { reviewPastedPlans } from '../lib/tsv'
 import {
   AIBox,
   type ApplyMode,
   type DocFieldDef,
+  EVAL2026_COMPETENCIES,
   EVAL2026_OBSERVATION_FIELD,
   EVAL2026_PLAN_FIELDS,
   EVAL2026_RESULT_FIELDS,
+  EVAL2026_SUBJECTS,
   FootNote,
   formatTimelineText,
   GuideBanner,
@@ -154,6 +157,56 @@ function Eval2026Sheet({
         />
       )
     }
+    if (def.key === 'competency' && edit) {
+      const selected = val
+        .split(/[,·/\n]/)
+        .map(s => s.trim())
+        .filter(Boolean)
+      return (
+        <div>
+          <div className="no-print" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+            {EVAL2026_COMPETENCIES.map(comp => {
+              const on = selected.includes(comp)
+              return (
+                <button
+                  key={comp}
+                  type="button"
+                  disabled={!canWrite}
+                  onClick={() => {
+                    const next = on ? selected.filter(x => x !== comp) : [...selected, comp]
+                    onUpdate?.('competency', next.join(', '))
+                  }}
+                  style={{
+                    padding: '3px 9px',
+                    fontSize: '0.8rem',
+                    borderRadius: 999,
+                    border: on ? '1px solid #2563eb' : '1px solid #cbd5e1',
+                    background: on ? '#dbeafe' : '#fff',
+                    color: on ? '#1d4ed8' : '#334155',
+                    fontWeight: on ? 700 : 500,
+                    cursor: canWrite ? 'pointer' : 'default',
+                  }}
+                >
+                  {on ? '✓ ' : '+ '}
+                  {comp}
+                </button>
+              )
+            })}
+          </div>
+          <HintArea
+            value={val}
+            onChange={v => onUpdate?.(def.key, v)}
+            hint={def.hint}
+            bankKey={def.bankKey}
+            edit={edit}
+            readOnly={!canWrite}
+            rows={1}
+            showCopy={false}
+            ariaLabel={def.label.replace(/\n/g, ' ')}
+          />
+        </div>
+      )
+    }
     const isResult = def.key === 'period_eval' || def.key === 'semester_eval'
     const resultKey = def.key as ResultKey
     const extraPicker =
@@ -256,18 +309,36 @@ function Eval2026Sheet({
               )}
             </td>
             <th style={thBase}>
-              {writerMark('homeroom')}과목 또는 영역 *
+              {writerMark('homeroom')}과목 선택 *
             </th>
             <td style={td}>
               {edit ? (
-                <Inp
-                  value={row.subject}
-                  onChange={v => onUpdate?.('subject', v)}
-                  readOnly={lockedIdentity}
-                  maxLength={60}
-                  placeholder="예: 의사소통, 국어, 자립생활"
-                  ariaLabel="과목 또는 영역"
-                />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <select
+                    aria-label="과목 빠른 선택"
+                    value={EVAL2026_SUBJECTS.includes(row.subject) ? row.subject : ''}
+                    disabled={lockedIdentity}
+                    onChange={e => {
+                      if (e.target.value) onUpdate?.('subject', e.target.value)
+                    }}
+                    style={{ width: '100%', padding: '4px 6px', fontSize: '9.5pt', border: '1px dashed #93c5fd', background: '#f8fbff', borderRadius: 4 }}
+                  >
+                    <option value="">과목 선택 (또는 아래 직접 입력)</option>
+                    {EVAL2026_SUBJECTS.map(subj => (
+                      <option key={subj} value={subj}>
+                        {subj}
+                      </option>
+                    ))}
+                  </select>
+                  <Inp
+                    value={row.subject}
+                    onChange={v => onUpdate?.('subject', v)}
+                    readOnly={lockedIdentity}
+                    maxLength={60}
+                    placeholder="직접 입력 (예: 국어, 수학, 일상생활(의사소통))"
+                    ariaLabel="과목 또는 영역"
+                  />
+                </div>
               ) : (
                 row.subject || '-'
               )}
@@ -786,6 +857,37 @@ export default function Eval2026Doc({
               />
             )}
           </section>
+
+          {/* 1·3·4단계 AI 평가 도우미 워크플로우 */}
+          <Eval2026AiWorkflow
+            classroom={row.classroom}
+            code={row.code}
+            subject={row.subject}
+            competency={row.competency}
+            current={row.current}
+            semesterGoal={row.semester_goal}
+            goal={row.goal}
+            previous={row.previous}
+            content={row.content}
+            method={row.method}
+            criteria={row.criteria}
+            obs11_2={row.observation}
+            canWrite={canWrite}
+            aiMode={session.ai_mode}
+            onObs11_2Change={val => {
+              setObsRows(parseTimelineText(val))
+              updateField('observation', val)
+            }}
+            onApplyDraft={(periodEval, semesterEval, overwrite) => {
+              setRow(prev => ({
+                ...prev,
+                period_eval: overwrite || !prev.period_eval.trim() ? periodEval : prev.period_eval,
+                semester_eval: overwrite || !prev.semester_eval.trim() ? semesterEval : prev.semester_eval,
+              }))
+              setDirty(true)
+              setNotice('경은학교 결재 스타일 평가 초안을 아래 평가 칸에 반영했습니다. 확인 후 저장하세요.')
+            }}
+          />
 
           {/* 문서 작성 시트 (작성 화면 = 인쇄 양식) */}
           <div style={sheetBox} data-doc-sheet="eval2026">

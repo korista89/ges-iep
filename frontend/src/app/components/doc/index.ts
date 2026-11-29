@@ -1,6 +1,7 @@
 export * from './constants'
 export * from './docBank'
 export * from './docDefs'
+export * from './eval2026Profile'
 export * from './shared'
 export { default as GuideBanner } from './GuideBanner'
 export { default as RoleLegend, roleOpacity, writerMark } from './RoleLegend'
