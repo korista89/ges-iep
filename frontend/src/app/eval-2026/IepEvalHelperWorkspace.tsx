@@ -993,29 +993,36 @@ export default function IepEvalHelperWorkspace({
                   ))}
                 </select>
               </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: 4 }}>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, marginBottom: 6 }}>
                   학생코드
                   <HelpTip text="개인정보 보호를 위해 실명 대신 4자리 학생코드만 사용합니다." />
                 </label>
                 {students.length > 0 ? (
-                  <select
-                    value={studentCode}
-                    onChange={e => setStudentCode(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '8px 10px',
-                      borderRadius: 8,
-                      border: '1px solid #cbd5e1',
-                      fontWeight: 700,
-                    }}
-                  >
-                    {students.map(s => (
-                      <option key={s} value={s}>
-                        학생 {s}
-                      </option>
-                    ))}
-                  </select>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {students.map(s => {
+                      const active = studentCode === s
+                      return (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setStudentCode(s)}
+                          style={{
+                            padding: '7px 14px',
+                            borderRadius: 8,
+                            border: active ? '1px solid #1d4ed8' : '1px solid #cbd5e1',
+                            background: active ? '#1d4ed8' : '#fff',
+                            color: active ? '#fff' : '#1e293b',
+                            fontWeight: 700,
+                            fontSize: '0.85rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          학생 {s}
+                        </button>
+                      )
+                    })}
+                  </div>
                 ) : (
                   <input
                     type="text"
@@ -1029,6 +1036,7 @@ export default function IepEvalHelperWorkspace({
                     }}
                     style={{
                       width: '100%',
+                      maxWidth: 200,
                       padding: '8px 10px',
                       borderRadius: 8,
                       border: '1px solid #cbd5e1',
