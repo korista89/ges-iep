@@ -2,11 +2,15 @@
 
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { useAuth } from './components/AuthProvider'
 
 export default function HomePage() {
   const router = useRouter()
+  const { loading } = useAuth()
   useEffect(() => {
-    router.replace('/eval-2026')
-  }, [router])
+    if (!loading) {
+      router.replace('/eval-2026')
+    }
+  }, [loading, router])
   return null
 }

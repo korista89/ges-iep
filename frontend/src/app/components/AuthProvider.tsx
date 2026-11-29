@@ -110,6 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token: ssoToken }),
+            credentials: 'include',
             cache: 'no-store',
           })
           if (res.ok) {
