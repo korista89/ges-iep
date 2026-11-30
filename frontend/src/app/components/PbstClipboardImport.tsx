@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 interface Props {
   studentCode: string
@@ -12,6 +12,54 @@ export function PbstClipboardImport({ studentCode, currentText, onImport }: Prop
   const [draft, setDraft] = useState<string | null>(null)
   const [message, setMessage] = useState('')
   const [reading, setReading] = useState(false)
+
+  const transferCleanup = useRef<(() => void) | null>(null)
+
+  useEffect(() => () => transferCleanup.current?.(), [])
+
+  function loadSavedProfile() {
+    const origin = 'https://gespbs.com'
+    const popup = window.open(
+      origin + '/student-info/export-profile#origin=' + encodeURIComponent(window.location.origin),
+      '_blank', 'popup,width=480,height=300',
+    )
+    if (!popup) {
+      setMessage('팝업을 허용한 뒤 다시 가져오세요.')
+      return
+    }
+    setReading(true)
+    setMessage('')
+    const finish = () => {
+      cleanup()
+      setReading(false)
+    }
+    const timer = window.setInterval(() => {
+      if (popup.closed || Date.now() >= deadline) {
+        finish()
+        setMessage('PBST 연결이 끝났습니다. PBST 로그인 상태를 확인하고 다시 시도하세요.')
+      }
+    }, 500)
+    const deadline = Date.now() + 30000
+    function receive(event: MessageEvent) {
+      if (event.origin !== origin || event.source !== popup) return
+      if (event.data?.type === 'pbst-profile-ready') {
+        popup?.postMessage({ type: 'pbst-profile-request', code: studentCode }, origin)
+      }
+      if (event.data?.type !== 'pbst-profile-result') return
+      finish()
+      if (typeof event.data.error === 'string') setMessage(event.data.error)
+      else if (typeof event.data.text === 'string' && event.data.text.trim()) setDraft(event.data.text)
+      else setMessage('PBST에 가져올 학습면·생활면 작성본이 없습니다.')
+    }
+    function cleanup() {
+      window.clearInterval(timer)
+      window.removeEventListener('message', receive)
+      popup?.close()
+      transferCleanup.current = null
+    }
+    transferCleanup.current = cleanup
+    window.addEventListener('message', receive)
+  }
 
   async function readClipboard() {
     setReading(true)
@@ -48,6 +96,9 @@ export function PbstClipboardImport({ studentCode, currentText, onImport }: Prop
     <div style={{ marginBottom: 8, display: 'grid', gap: 6, fontSize: '0.82rem' }}>
       <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <a href="https://gespbs.com/student-info" target="_blank" rel="noopener noreferrer">PBST 학생정보 열기</a>
+        <button type="button" onClick={loadSavedProfile} disabled={reading || draft !== null}>
+          PBST 저장 자료 가져오기
+        </button>
         <button type="button" onClick={readClipboard} disabled={reading || draft !== null}>
           {reading ? '읽는 중…' : '복사한 PBST 자료 가져오기'}
         </button>
