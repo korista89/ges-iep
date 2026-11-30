@@ -1,7 +1,8 @@
 'use client'
 
-import React, { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
+import { loginPath, requestAuth, retryAuthRequest, takeSsoToken } from '../lib/authNavigation'
 import type { Access, AiMode, Eval2026Session } from './Eval2026Doc'
 
 export interface IepUser extends Eval2026Session {
@@ -18,6 +19,7 @@ export interface IepUser extends Eval2026Session {
 
 interface AuthContextType {
   user: IepUser | null
+  ssoFailed: boolean
   loading: boolean
   classroom: string
   setClassroom: (cls: string) => void
@@ -31,6 +33,7 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
+  ssoFailed: false,
   loading: true,
   classroom: '',
   setClassroom: () => {},
@@ -65,6 +68,8 @@ function normalizeUser(raw: Record<string, unknown>): IepUser {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<IepUser | null>(null)
+  const [ssoFailed, setSsoFailed] = useState(false)
+  const started = useRef(false)
   const [loading, setLoading] = useState(true)
   const [classroom, setClassroomState] = useState('')
   const router = useRouter()
@@ -83,7 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const fetchCurrentUser = useCallback(async () => {
     try {
-      const res = await fetch('/api/v1/auth/me', { cache: 'no-store' })
+      const res = await retryAuthRequest(() => requestAuth('/api/v1/auth/me'))
       if (!res.ok) {
         applyUser(null)
       } else {
@@ -98,30 +103,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [applyUser])
 
   useEffect(() => {
+    if (started.current) return
+    started.current = true
     const run = async () => {
-      const rawHash = typeof window !== 'undefined' ? window.location.hash : ''
-      const hashParams = new URLSearchParams(rawHash.startsWith('#') ? rawHash.slice(1) : '')
-      const ssoToken = hashParams.get('sso')
-      if (ssoToken) {
-        // 처리 즉시 주소창에서 SSO 토큰 제거
-        window.history.replaceState(null, '', window.location.pathname + window.location.search)
-        try {
-          const res = await fetch('/api/v1/auth/sso', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: ssoToken }),
-            credentials: 'include',
-            cache: 'no-store',
-          })
-          if (res.ok) {
-            const data = await res.json()
-            applyUser(normalizeUser(data))
-            setLoading(false)
-            return
+      const token = takeSsoToken()
+      if (token !== null) {
+        if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token) && token.length <= 4096) {
+          try {
+            const response = await retryAuthRequest(() => requestAuth('/api/v1/auth/sso', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token }),
+            }))
+            if (response.ok) {
+              const data = await response.json()
+              if (data?.id) {
+                applyUser(normalizeUser(data))
+                setLoading(false)
+                return
+              }
+            }
+          } catch {
+            // A prior response may have established a session before the connection dropped.
           }
-        } catch {
-          // SSO 실패 시 기존 세션 확인으로 폴백
         }
+        setSsoFailed(true)
       }
       await fetchCurrentUser()
     }
@@ -164,6 +170,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider
       value={{
         user,
+        ssoFailed,
         loading,
         classroom,
         setClassroom: setClassroomState,
@@ -185,15 +192,15 @@ export function useAuth() {
 }
 
 export function AuthCheck({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth()
+  const { user, loading, ssoFailed } = useAuth()
   const router = useRouter()
   const pathname = usePathname()
 
   useEffect(() => {
     if (!loading && !user && pathname !== '/login') {
-      router.replace('/login')
+      router.replace(loginPath(pathname, ssoFailed))
     }
-  }, [user, loading, pathname, router])
+  }, [user, loading, ssoFailed, pathname, router])
 
   if (loading) {
     return (

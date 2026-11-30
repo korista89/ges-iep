@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { PbstClipboardImport } from '../components/PbstClipboardImport'
 import { apiRequest } from '../lib/api'
 import {
   buildChecklistDomainNote,
@@ -228,6 +229,7 @@ export default function IepEvalHelperWorkspace({
 
   // 2단계: 학생 참고자료 + IEP 계획 붙여넣기
   const [learningText, setLearningText] = useState('')
+  const [referenceReady, setReferenceReady] = useState(false)
   const [iepText, setIepText] = useState('')
   const [planSemester2, setPlanSemester2] = useState('')
   const [planPeriod11_2, setPlanPeriod11_2] = useState('')
@@ -319,8 +321,9 @@ export default function IepEvalHelperWorkspace({
 
   // 학생 변경 시 저장된 프로필·관찰·평가결과 로드 (이전 학생 자료 승계 금지)
   const loadStudentWorkspace = useCallback(
-    async (cls: string, code: string) => {
+    async (cls: string, code: string, signal: AbortSignal) => {
       if (!cls || !/^\d{4}$/.test(code)) return
+      setReferenceReady(false)
       setLearningText('')
       setIepText('')
       setPlanSemester2('')
@@ -348,6 +351,7 @@ export default function IepEvalHelperWorkspace({
             `eval-helper-2026/results?classroom=${encodeURIComponent(cls)}&code=${encodeURIComponent(code)}`
           ),
         ])
+        if (signal.aborted) return
         const p = profRes.profile
         if (p) {
           if (typeof p.grade_label === 'string' && p.grade_label) setGradeLabel(p.grade_label)
@@ -405,16 +409,18 @@ export default function IepEvalHelperWorkspace({
         setEvalSavedMap(savedMap)
         setEvalEditingMap(editingMap)
       } catch {
-        showToast('학생 저장 자료를 불러오는 중 오류가 발생했습니다.')
+        if (!signal.aborted) showToast('학생 저장 자료를 불러오는 중 오류가 발생했습니다.')
+      } finally {
+        if (!signal.aborted) setReferenceReady(true)
       }
     },
     [showToast]
   )
 
   useEffect(() => {
-    if (classroom && /^\d{4}$/.test(studentCode)) {
-      void loadStudentWorkspace(classroom, studentCode)
-    }
+    const controller = new AbortController()
+    void loadStudentWorkspace(classroom, studentCode, controller.signal)
+    return () => controller.abort()
   }, [classroom, studentCode, loadStudentWorkspace])
 
   const filledDomainCount = useMemo(
@@ -1105,6 +1111,14 @@ export default function IepEvalHelperWorkspace({
                   학생정보 및 이해자료 붙여넣기 (학습·생활면)
                   <HelpTip text="2026 학생정보 및 이해자료의 학습면·생활면 내용을 붙여넣으세요. 실명·진단명 등 민감정보는 제외해 주세요." />
                 </label>
+                {referenceReady && refEditing && /^\d{4}$/.test(studentCode) && (
+                  <PbstClipboardImport
+                    key={classroom + ':' + studentCode}
+                    studentCode={studentCode}
+                    currentText={learningText}
+                    onImport={setLearningText}
+                  />
+                )}
                 <AutoGrowTextarea
                   minHeight={110}
                   readOnly={!refEditing}

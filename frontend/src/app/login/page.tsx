@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { afterLogin } from '../lib/authNavigation'
 import { useAuth, type IepUser } from '../components/AuthProvider'
 import { CLASS_LIST } from '../constants'
 
@@ -31,7 +32,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (user) {
-      router.replace('/')
+      router.replace(afterLogin())
     }
   }, [user, router])
 
@@ -88,7 +89,7 @@ export default function LoginPage() {
       const data = await response.json().catch(() => null)
       if (!response.ok) throw new Error(data?.detail || '로그인에 실패했습니다.')
       login(data as IepUser)
-      router.push('/')
+      router.replace(afterLogin())
     } catch (err) {
       setError(err instanceof Error ? err.message : '로그인에 실패했습니다.')
       setBusy(false)
@@ -125,6 +126,7 @@ export default function LoginPage() {
           <p style={{ color: '#475569', fontSize: '0.92rem' }}>경은학교 개별화교육계획(IEP) 운영 앱</p>
         </div>
 
+        <SsoRecovery />
         {error && (
           <div
             role="alert"
@@ -272,5 +274,20 @@ export default function LoginPage() {
         </div>
       </div>
     </div>
+  )
+}
+
+
+function SsoRecovery() {
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    setVisible(new URLSearchParams(window.location.search).get('sso') === 'retry')
+  }, [])
+  if (!visible) return null
+  return (
+    <p role="status">
+      PBST 자동 로그인 연결이 끝났습니다. 아래에서 직접 로그인하거나
+      {' '}<a href="https://gespbs.com">PBST 메뉴에서 다시 열기</a>를 이용하세요.
+    </p>
   )
 }
