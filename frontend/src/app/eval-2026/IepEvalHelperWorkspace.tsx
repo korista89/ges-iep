@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { PbstClipboardImport } from '../components/PbstClipboardImport'
+import { PbstProfileImport } from '../components/PbstProfileImport'
 import { apiRequest } from '../lib/api'
 import {
   buildChecklistDomainNote,
@@ -1112,10 +1112,9 @@ export default function IepEvalHelperWorkspace({
                   <HelpTip text="2026 학생정보 및 이해자료의 학습면·생활면 내용을 붙여넣으세요. 실명·진단명 등 민감정보는 제외해 주세요." />
                 </label>
                 {referenceReady && refEditing && /^\d{4}$/.test(studentCode) && (
-                  <PbstClipboardImport
+                  <PbstProfileImport
                     key={classroom + ':' + studentCode}
                     studentCode={studentCode}
-                    currentText={learningText}
                     onImport={setLearningText}
                   />
                 )}
